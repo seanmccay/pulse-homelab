@@ -1,5 +1,14 @@
 namespace pulse
 
+priv fn command_text_for_test(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command(program)
+        for a in args { std.sys.arg(mut cmd, a) }
+        let out = std.sys.Process.run_status(cmd)?
+        out.stdout.trim()
+    } catch { _ => "" }
+}
+
 test "secret keys are detected" {
     assert secret_key("APP_PASSWORD")
     assert secret_key("API_KEY")
@@ -230,7 +239,7 @@ test "catalog batch install reports per-module results" {
         ntfy_topic: ""
         health_timeout_s: 60
     }
-    let store = Store { cfg, mock: mock_seed(), live: [], events: [], seq: 0, vpn_env: "", hosted: [], service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0, updates: [], update_history: [], update_last_check: "", update_last_tick_ns: 0, registry_tokens: [], registry_pause_until_ns: 0 }
+    let store = Store { cfg, mock: mock_seed(), live: [], events: [], seq: 0, vpn_env: "", hosted: [], service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0, updates: [], update_history: [], update_last_check: "", update_last_tick_ns: 0, registry_tokens: [], registry_pause_until_ns: 0, update_busy: false, update_check_running: false }
     let reply = store.install_batch(InstallBatchWrite { ids: ["plex", "navidrome", "jellyfin"], vpn: false })
     assert reply.installed.contains("plex")
     assert reply.installed.contains("navidrome")
@@ -1021,6 +1030,78 @@ test "registry rate limit status is distinct from a hard error" {
     assert parse_token_expires_in("{\"token\":\"abc\"}") == 60
     assert parse_retry_after_s("7") == 7
     assert parse_retry_after_s("") == 0
+}
+
+test "compose digest rewrite keeps symlink owner and mode" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/pulse-symlink-compose-test"
+        try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+        let real = "$dir/docker-compose.yml"
+        let link = "$dir/compose.yml"
+        let body = "services:\n  jellyfin:\n    image: jellyfin/jellyfin:12.4@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+        std.sys.write_text(real, body)?
+        let _ = command_text_for_test("chmod", ["644", real.clone()])
+        let _ = command_text_for_test("ln", ["-sfn", "docker-compose.yml", link.clone()])
+        let before = command_text_for_test("stat", ["-c", "%u %g %a", real.clone()])
+        let wrote = write_compose_digest(link, "jellyfin", "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+        assert wrote is .Ok(true)
+        let link_kind = std.sys.Fs.lstat(link)?.kind
+        assert link_kind is .Symlink
+        let after = command_text_for_test("stat", ["-c", "%u %g %a", real.clone()])
+        assert after == before
+        assert after.ends_with("644")
+        let text = std.sys.Fs.read_text(real)?
+        assert text.contains("sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+        let bak = command_text_for_test("sh", ["-c", "ls $dir/docker-compose.yml.bak.*"])
+        assert bak.contains("docker-compose.yml.bak.")
+        assert !command_text_for_test("sh", ["-c", "ls $dir/compose.yml.bak.* 2>/dev/null"]).contains("compose.yml.bak.")
+    }
+}
+
+test "health stays fast while a slow update check runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let patch = std.sys.EnvPatch.new().set("PULSE_MODE", "fixture")?.set("PULSE_PORT", "18123")?.set("PULSE_APPS_DIR", "/tmp/pulse-health-lock-test")?.set("PULSE_REGISTRY_CHECK_DELAY_MS", "600")?.set("PULSE_UPDATE_INTERVAL", "1s")?
+        provide { std.sys.Env.Snapshot, std.sys.Env.Overlay(move patch) } {
+            let opened = Store.open()
+            let mode = opened.cfg.mode.clone()
+            let readonly = opened.cfg.readonly
+            let store = std.sync.Shared.new_mutex<Store>(move opened)
+            let stop = std.sync.Shared.new_mutex<bool>(false)
+            provide { App.Pulse(store, mode, readonly) } {
+                scope {
+                    let server = fork {
+                        let halt = stop.share()
+                        let served = try {
+                            http.serve_with(18123, http.ServeOptions { addr: http.LOOPBACK, tick_ms: .Some(50) }, { _ =>
+                                if std.sync.Shared.with_mutex(halt, { s => s }) { http.TickAction.Stop } else { http.TickAction.Continue }
+                            })?
+                            true
+                        } catch { _ => false }
+                        std.sync.Shared.release_mutex(move halt)
+                        served
+                    }
+                    let checker = fork {
+                        let worker = store.share()
+                        std.time.sleep(std.time.millis(200))
+                        let _ = updates_check_shared(worker)
+                        std.sync.Shared.release_mutex(move worker)
+                    }
+                    std.time.sleep(std.time.millis(400))
+                    let started = std.sys.Clock.now()
+                    let req = http.ClientRequest.get("http://127.0.0.1:18123/health")
+                    let status = try { http.Client.execute(req)?.status } catch { _ => 0 }
+                    let elapsed_ms = (std.sys.Clock.now() - started) / 1000000
+                    let _ = std.tasks.Task.join_ok(move checker)
+                    std.sync.Shared.with_mutex(stop, { mut s => s = true })
+                    let _ = std.tasks.Task.join_ok(move server)
+                    assert status == 200
+                    assert elapsed_ms < 200
+                }
+            }
+            std.sync.Shared.release_mutex(move store)
+            std.sync.Shared.release_mutex(move stop)
+        }
+    }
 }
 
 test "fixture check marks jellyfin update available" {

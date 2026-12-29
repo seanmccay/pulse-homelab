@@ -19,7 +19,7 @@ RUN cd ui && blood pkg lock && blood build pulse.ui --emit cdylib --target wasm3
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl docker.io docker-compose-v2 tar tzdata \
+      ca-certificates curl docker.io docker-compose-v2 tar tzdata tini \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data/apps
 WORKDIR /app
@@ -35,4 +35,5 @@ ENV PULSE_PORT=8080 \
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 \
   CMD curl -fsS http://127.0.0.1:8080/health || exit 1
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["pulse"]

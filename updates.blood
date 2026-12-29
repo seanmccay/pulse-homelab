@@ -585,6 +585,10 @@ priv fn refresh_current_digest(store: Store, move row: UpdateTarget) -> UpdateTa
     row
 }
 
+priv fn registry_check_delay_ms() -> u64 needs { std.sys.Env } {
+    parse_u64_or((std.sys.Env.var("PULSE_REGISTRY_CHECK_DELAY_MS") ?? "").trim(), 0)
+}
+
 priv fn resolve_remote(mut store: Store, image_ref: str) -> Result<str, str> needs { http.Client, std.sys.Env, std.sys.Clock } {
     if image_ref.trim().is_empty() || local_only_image(image_ref) { return .Err("local-only image") }
     if store.cfg.mode == "mock" || store.cfg.mode == "fixture" { return .Ok(fixture_remote_digest(image_ref)) }
@@ -657,27 +661,75 @@ pub fn rewrite_compose_image_digest(compose: str, service: str, digest: str) -> 
     .Ok(std.text.join(out, "\n"))
 }
 
+priv fn command_text(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command(program)
+        for a in args { std.sys.arg(mut cmd, a) }
+        let out = std.sys.Process.run_status(cmd)?
+        if out.status is .Code(code) && code != 0 { return "" }
+        out.stdout.trim()
+    } catch { _ => "" }
+}
+
+pub fn resolve_compose_write_path(path: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let resolved = command_text("readlink", ["-f", path.clone()])
+    if !resolved.is_empty() { return resolved }
+    path.clone()
+}
+
+priv fn file_uid_gid_mode(path: str) -> (str, str, str) needs { std.sys.Process } {
+    let raw = command_text("stat", ["-c", "%u %g %a", path.clone()])
+    let parts = raw.split(" ")
+    if parts.len() < 3 { return ("", "", "") }
+    (parts[0].clone(), parts[1].clone(), parts[2].clone())
+}
+
+priv fn apply_owner_mode(path: str, uid: str, gid: str, mode: str) needs { std.sys.Process } {
+    if !uid.is_empty() && !gid.is_empty() {
+        let _ = command_text("chown", ["$uid:$gid", path.clone()])
+    }
+    if !mode.is_empty() {
+        let _ = command_text("chmod", [mode.clone(), path.clone()])
+    }
+}
+
 priv fn backup_compose_file(path: str) needs { std.sys.Fs, std.sys.Process } {
     let stamp = hosted_now().replace(":", "").replace("-", "")
     let bak = "$path.bak.$stamp"
     try {
         let text = std.sys.Fs.read_text(path)?
         std.sys.write_text(bak, text)?
+        let meta = file_uid_gid_mode(path)
+        apply_owner_mode(bak, meta.0, meta.1, meta.2)
     } catch { _ => () }
 }
 
-priv fn write_compose_digest(path: str, service: str, digest: str) -> Result<bool, str> needs { std.sys.Fs, std.sys.Process } {
+pub fn write_compose_text_preserving(path: str, text: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let target = resolve_compose_write_path(path)
+    let meta = file_uid_gid_mode(target)
+    let dir = try { std.path.parent(target)? } catch { _ => "." }
+    let tmp = join2(dir, ".pulse-compose-write.tmp")
+    try {
+        std.sys.write_text(tmp, text)?
+        apply_owner_mode(tmp, meta.0, meta.1, meta.2)
+        std.sys.Fs.rename(tmp, target)?
+        .Ok(())
+    } catch { _ => .Err("failed to rewrite compose digest") }
+}
+
+pub fn write_compose_digest(path: str, service: str, digest: str) -> Result<bool, str> needs { std.sys.Fs, std.sys.Process } {
     if !file_exists(path) { return .Ok(false) }
-    let text = read_text_opt(path)
+    let target = resolve_compose_write_path(path)
+    let text = read_text_opt(target)
     if !text.contains("@sha256:") { return .Ok(false) }
     match rewrite_compose_image_digest(text, service, digest) {
         .Ok(next) => {
             if next == text { return .Ok(false) }
-            backup_compose_file(path)
-            try {
-                atomic_write_text(path, next)?
-                .Ok(true)
-            } catch { _ => .Err("failed to rewrite compose digest") }
+            backup_compose_file(target)
+            match write_compose_text_preserving(target, next) {
+                .Ok(_) => .Ok(true)
+                .Err(e) => .Err(e)
+            }
         }
         .Err(e) => .Err(e)
     }
@@ -934,6 +986,8 @@ pub fn Store.updates_put(mut store: Store, id: str, body: UpdateWrite) -> Result
 }
 
 pub fn Store.updates_check(mut store: Store) -> Result<UpdatesReply, str> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+    let delay = registry_check_delay_ms()
+    if delay > 0 { std.time.sleep(std.time.millis(delay.to_i64())) }
     store.updates = discover_targets(store)
     let i: u64 = 0
     while i < store.updates.len() {
@@ -996,6 +1050,103 @@ pub fn Store.updates_tick(mut store: Store) needs { http.Client, std.sys.Env, st
         let _ = store.updates_apply(id, false)
     }
 }
+
+priv fn merge_update_state(mut store: Store, work: Store) {
+    let next: Vec<UpdateTarget> = []
+    for row in work.updates {
+        let kept = row.clone()
+        let .Some(i) = find_update(store.updates, row.id) else {
+            next.push(kept)
+            continue
+        }
+        kept.auto_update = store.updates[i].auto_update
+        if !store.updates[i].image_ref.trim().is_empty() && store.updates[i].image_ref != row.image_ref {
+            kept.image_ref = store.updates[i].image_ref.clone()
+        }
+        next.push(kept)
+    }
+    store.updates = next
+    store.update_history = work.update_history.clone()
+    store.update_last_check = work.update_last_check.clone()
+    store.registry_tokens = work.registry_tokens.clone()
+    store.hosted = work.hosted.clone()
+    store.events = work.events.clone()
+    store.seq = work.seq
+}
+
+pub fn updates_check_shared(store: std.sync.Shared<std.sync.Mutex<Store>>) -> Result<UpdatesReply, str> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+    let work = std.sync.Shared.with_mutex(store, { mut s =>
+        s.update_check_running = true
+        s.clone()
+    })
+    let checked = work
+    match checked.updates_check() {
+        .Ok(_) => ()
+        .Err(e) => {
+            std.sync.Shared.with_mutex(store, { mut s => s.update_check_running = false })
+            return .Err(e)
+        }
+    }
+    .Ok(std.sync.Shared.with_mutex(store, { mut s =>
+        merge_update_state(mut s, checked)
+        s.update_check_running = false
+        s.updates_reply()
+    }))
+}
+
+pub fn updates_apply_shared(store: std.sync.Shared<std.sync.Mutex<Store>>, id: str, manual: bool) -> Result<UpdateActionReply, str> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+    let work = std.sync.Shared.with_mutex(store, { mut s =>
+        s.update_busy = true
+        s.clone()
+    })
+    let applied = work
+    match applied.updates_apply(id, manual) {
+        .Ok(reply) => {
+            std.sync.Shared.with_mutex(store, { mut s =>
+                merge_update_state(mut s, applied)
+                s.update_busy = false
+            })
+            .Ok(reply)
+        }
+        .Err(e) => {
+            std.sync.Shared.with_mutex(store, { mut s => s.update_busy = false })
+            .Err(e)
+        }
+    }
+}
+
+pub fn updates_tick_shared(store: std.sync.Shared<std.sync.Mutex<Store>>) needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+    let due = std.sync.Shared.with_mutex(store, { mut s =>
+        if s.cfg.readonly || s.update_busy { return false }
+        let now = std.sys.Clock.now()
+        let interval_ns = parse_update_interval_s(s.cfg.update_interval) * 1000000000
+        if s.update_last_tick_ns != 0 && now >= s.update_last_tick_ns && (now - s.update_last_tick_ns) < interval_ns { return false }
+        s.update_last_tick_ns = now
+        s.update_busy = true
+        true
+    })
+    if !due { return }
+    match updates_check_shared(store) {
+        .Ok(_) => ()
+        .Err(_) => {
+            std.sync.Shared.with_mutex(store, { mut s => s.update_busy = false })
+            return
+        }
+    }
+    let ids = std.sync.Shared.with_mutex(store, { s =>
+        let out: Vec<str> = []
+        for row in s.updates {
+            if row.auto_update && row.status == "available" { out.push(row.id.clone()) }
+            if row.auto_update && row.deferred { out.push(row.id.clone()) }
+        }
+        out
+    })
+    for id in ids {
+        let _ = updates_apply_shared(store, id, false)
+    }
+    std.sync.Shared.with_mutex(store, { mut s => s.update_busy = false })
+}
+
 
 pub fn updates_helper_main(args: Vec<str>) -> u8 needs { std.sys.Host, http.Client } {
     if args.len() < 4 {

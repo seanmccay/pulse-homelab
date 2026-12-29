@@ -59,7 +59,7 @@ priv fn deploy_same_origin(req: http.Request) -> bool {
     origin == "http://$host" || origin == "https://$host"
 }
 
-layer App.Pulse(store: std.sync.Shared<std.sync.Mutex<Store>>): http.App needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Random } {
+layer App.Pulse(store: std.sync.Shared<std.sync.Mutex<Store>>, health_mode: str, health_readonly: bool): http.App needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/health", 0)?
         b.add(.Get, "/api/apps", 30)?
@@ -105,9 +105,7 @@ layer App.Pulse(store: std.sync.Shared<std.sync.Mutex<Store>>): http.App needs {
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(answer) { return answer }
         match req.route_id {
-            0 => std.sync.Shared.with_mutex(store, { s =>
-                json_ok(Health { ok: true, mode: s.cfg.mode.clone(), readonly: s.cfg.readonly, version: "0.1.0" })
-            })
+            0 => json_ok(Health { ok: true, mode: health_mode.clone(), readonly: health_readonly, version: "0.1.0" })
             22 => std.sync.Shared.with_mutex(store, { s => json_ok(s.overview()) })
             40 => {
                 let cached = std.sync.Shared.with_mutex(store, { s => s.service_stats_cached() })
@@ -302,20 +300,19 @@ layer App.Pulse(store: std.sync.Shared<std.sync.Mutex<Store>>): http.App needs {
                     .Err(e) => json_err(400, "update_failed", e)
                 }
             })
-            52 => std.sync.Shared.with_mutex(store, { mut s =>
-                match s.updates_check() {
-                    .Ok(v) => json_ok(v)
-                    .Err(e) => json_err(400, "update_check_failed", e)
-                }
-            })
-            53 => std.sync.Shared.with_mutex(store, { mut s =>
-                if readonly_block(s.cfg) is .Some(r) { return r }
+            52 => match updates_check_shared(store) {
+                .Ok(v) => json_ok(v)
+                .Err(e) => json_err(400, "update_check_failed", e)
+            }
+            53 => {
+                let blocked = std.sync.Shared.with_mutex(store, { s => readonly_block(s.cfg) })
+                if blocked is .Some(r) { return r }
                 let id = req.param(0) ?? ""
-                match s.updates_apply(id, true) {
+                match updates_apply_shared(store, id, true) {
                     .Ok(v) => json_ok(v)
                     .Err(e) => json_err(400, "update_apply_failed", e)
                 }
-            })
+            }
             _ => json_err(404, "not_found", "route not found")
         }
     }

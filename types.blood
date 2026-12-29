@@ -538,6 +538,8 @@ pub struct Store {
     pub update_last_tick_ns: u64
     pub registry_tokens: Vec<RegistryToken>
     pub registry_pause_until_ns: u64
+    pub update_busy: bool
+    pub update_check_running: bool
 }
 
 pub struct RegistryToken {

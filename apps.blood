@@ -422,7 +422,7 @@ priv fn hosted_refresh_one(move app: HostedApp) -> HostedApp needs { std.sys.Pro
 
 priv fn health_get(url: str) -> bool needs { http.Client } {
     try {
-        let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 1500, connect_ms: 800, headers_ms: 800, idle_ms: 800 })
+        let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 8000, connect_ms: 2000, headers_ms: 5000, idle_ms: 5000 })
         let resp = http.Client.execute(req)?
         resp.status == 200
     } catch { _ => false }
