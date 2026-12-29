@@ -60,6 +60,7 @@ services:
   pulse:
     build: .
     container_name: pulse
+    init: true
     restart: unless-stopped
     depends_on:
       - caddy

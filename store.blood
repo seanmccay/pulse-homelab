@@ -11,7 +11,8 @@ pub fn Store.open() -> Store needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
         cfg, mock, live, events: [], seq: 0, vpn_env, hosted,
         service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0,
         updates: loaded.targets, update_history: loaded.history, update_last_check: loaded.last_check, update_last_tick_ns: 0,
-        registry_tokens: [], registry_pause_until_ns: 0
+        registry_tokens: [], registry_pause_until_ns: 0,
+        update_busy: false, update_check_running: false
     }
 }
 
