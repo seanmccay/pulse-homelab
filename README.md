@@ -101,13 +101,13 @@ The image carries OCI `source` and `revision` labels. Pull it instead of buildin
       - /srv/homelab/data/apps:/data/apps
 ```
 
-Keep `PULSE_CORE_COMPOSE` pointing at the live compose file so a self-update helper can run `docker compose -f <live compose> up -d --no-deps pulse`.
+Keep `PULSE_CORE_COMPOSE` pointing at the live compose file so a self-update helper can run `docker compose -f <live compose> up -d --no-deps pulse`. Mount the Pulse stack directory read-write for stack compose files only if it is not already writable: `compose.live.yml` and `compose.core.yml` already mount `/srv/homelab/stacks` without `:ro`. The helper mounts the directory that contains the live Pulse compose file read-only so `.env` is visible. The image includes `tzdata`, so a host `/usr/share/zoneinfo` mount is optional.
 
 ## Auto-update
 
 The Updates view stores per-stack and per-app settings in `$PULSE_APPS_DIR/updates.json`: `auto_update` plus the tracked image ref, for example `ghcr.io/seanmccay/garden-tracker:main`. Every `PULSE_UPDATE_INTERVAL`, Pulse resolves the remote manifest digest through the registry v2 API and compares it with the running container `RepoDigests`. Public GHCR packages use an anonymous bearer token. Set `PULSE_GHCR_TOKEN` for private packages.
 
-On change Pulse pulls the tag, recreates only that service with `docker compose up -d --no-deps <svc>`, waits for container health or an HTTP check, and rolls back to the previous digest if the new container stays unhealthy. History records time, ref, old→new digest, and result. When ntfy is configured, Pulse sends `Updated <app> to sha-xxxx` or `Update failed, rolled back`.
+On change Pulse pulls the tag, recreates only that service with `docker compose up -d --no-deps <svc>`, waits for container health or an HTTP check, and rolls back to the previous digest if the new container stays unhealthy. Stack compose commands run with a sanitized environment (`PATH`, `HOME`, `DOCKER_HOST`) so Pulse's own `MEDIA_ROOT` and other variables do not override the stack `.env`. If the service image is digest-pinned, Pulse rewrites only that `image:` line to the new digest and restores the previous digest on rollback. History records time, ref, old→new digest, and result. When ntfy is configured, Pulse sends `Updated <app> to sha-xxxx` or `Update failed, rolled back`.
 
 Pulse cannot safely recreate itself in-process. Self-update is opt-in (`PULSE_SELF_UPDATE=true`). Pulse launches a short-lived helper from the current Pulse image with the Docker socket mounted; the helper pulls, recreates `pulse`, waits for health, rolls back on failure, and exits. Leave self-update off unless the live compose file already uses the GHCR image.
 
