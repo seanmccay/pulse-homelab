@@ -1,0 +1,21 @@
+services:
+  shelbys-garden:
+    image: nginx:1.27-alpine
+    container_name: shelbys-garden
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+    volumes:
+      - ${DATA_ROOT}/shelbys-garden:/config
+    labels:
+      pulse.enable: "true"
+      pulse.name: "Shelby's Garden"
+      pulse.category: "custom"
+      pulse.description: "Custom webapp template"
+      pulse.vpn: "false"
+      pulse.url: "https://${SUBDOMAIN}.${BASE_DOMAIN}"
+      caddy: ${SUBDOMAIN}.${BASE_DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 8080}}"

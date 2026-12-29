@@ -1,0 +1,26 @@
+services:
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:3.1.0
+    container_name: prowlarr
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+    volumes:
+      - ${DATA_ROOT}/prowlarr:/config
+    labels:
+      pulse.enable: "true"
+      pulse.name: "Prowlarr"
+      pulse.category: "download"
+      pulse.description: "Indexer manager behind Gluetun"
+      pulse.vpn: "true"
+      pulse.url: "https://${SUBDOMAIN}.${BASE_DOMAIN}"
+      caddy: ${SUBDOMAIN}.${BASE_DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 8181}}"
+  byparr:
+    image: ghcr.io/thephaseless/byparr:3.1.1
+    container_name: byparr
+    restart: unless-stopped
+    ${NETWORK_BLOCK}

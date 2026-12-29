@@ -1,0 +1,10 @@
+id: prowlarr
+name: Prowlarr
+category: download
+source: phase0
+description: Indexer manager behind Gluetun
+vpn: true
+port: 8181
+subdomain: prowlarr
+homepage: https://prowlarr.com/
+github: https://github.com/Prowlarr/Prowlarr

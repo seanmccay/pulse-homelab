@@ -1,0 +1,10 @@
+id: radarr
+name: Radarr
+category: download
+source: phase0
+description: Movie library manager behind Gluetun
+vpn: true
+port: 7878
+subdomain: radarr
+homepage: https://radarr.video/
+github: https://github.com/Radarr/Radarr

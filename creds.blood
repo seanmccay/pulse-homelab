@@ -1,0 +1,253 @@
+namespace pulse
+
+pub fn cred_mask() -> str {
+    "••••••••••••"
+}
+
+priv fn key_upper(key: str) -> str {
+    let out: str = ""
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if c >= 'a' && c <= 'z' {
+            let d = c - 32
+            out.push(bytes_str([d]))
+        } else {
+            out.push(bytes_str([c]))
+        }
+    }
+    out
+}
+
+pub fn vpn_credential_key(key: str) -> bool {
+    let k = key_upper(key.trim())
+    k == "VPN_USER" || k == "VPN_PASSWORD" || k == "OPENVPN_USER" || k == "OPENVPN_PASSWORD" || k == "WIREGUARD_PRIVATE_KEY" || k == "WIREGUARD_PRESHARED_KEY"
+}
+
+priv fn vpn_config_key(key: str) -> bool {
+    let k = key_upper(key.trim())
+    k.starts_with("VPN_") || k.starts_with("OPENVPN_") || k.starts_with("WIREGUARD_")
+}
+
+pub fn credential_key(key: str) -> bool {
+    let k = key_upper(key.trim())
+    if k.is_empty() { return false }
+    if k == "PUID" || k == "PGID" || k == "TZ" || k == "BASE_DOMAIN" { return false }
+    if k == "PORT" || k.ends_with("_PORT") { return false }
+    if vpn_credential_key(k) { return true }
+    if k.starts_with("DB_") || k.starts_with("IMMICH_") || k.starts_with("NPM_") { return true }
+    if k.starts_with("FILEBROWSER_") || k.starts_with("PORTAINER_") { return true }
+    if k.ends_with("_USER") || k.ends_with("_USERNAME") || k == "USER" || k == "USERNAME" { return true }
+    if k.contains("PASS") || k.contains("PASSWORD") { return true }
+    if k.contains("API_KEY") || k.ends_with("_TOKEN") || k.ends_with("_SECRET") { return true }
+    if k.contains("PRIVATE_KEY") { return true }
+    false
+}
+
+pub fn credential_secret(key: str) -> bool {
+    let k = key_upper(key.trim())
+    if k.ends_with("_USER") || k.ends_with("_USERNAME") || k == "USER" || k == "USERNAME" { return false }
+    if k == "OPENVPN_USER" || k == "WIREGUARD_ADDRESSES" { return false }
+    if k.ends_with("_PW") { return true }
+    secret_key(key) || k.contains("PASS") || k.contains("TOKEN") || k.contains("SECRET") || k.contains("API_KEY") || k.contains("PRIVATE")
+}
+
+priv fn pretty_cred_label(key: str) -> str {
+    let k = key_upper(key)
+    if k.ends_with("_USERNAME") || k.ends_with("_USER") || k == "USERNAME" || k == "USER" || k == "OPENVPN_USER" { return "Username" }
+    if k.contains("API_KEY") { return "API key" }
+    if k.contains("PRIVATE_KEY") { return "Private key" }
+    if k == "APP_PASSWORD" { return "App password" }
+    if k == "DB_PASSWORD" { return "DB password" }
+    if k.contains("EMAIL") { return "Username" }
+    if k.ends_with("_PW") { return "Password" }
+    if k.contains("PASSWORD") || k.contains("PASS") { return "Password" }
+    if k.ends_with("_TOKEN") { return "Token" }
+    if k.ends_with("_SECRET") { return "Secret" }
+    if k == "WIREGUARD_ADDRESSES" { return "WireGuard addresses" }
+    key.clone()
+}
+
+priv fn push_field(mut fields: Vec<CredField>, key: str, label: str, value: str, secret: bool) {
+    if value.is_empty() { return }
+    for f in fields {
+        if f.key == key { return }
+    }
+    fields.push(CredField { key: key.clone(), label: label.clone(), value: value.clone(), secret })
+}
+
+priv fn demo_fields(icon: str, url: str) -> Vec<CredField> {
+    let fields: Vec<CredField> = []
+    push_field(mut fields, "URL", "URL", url, false)
+    if icon == "gluetun" {
+        push_field(mut fields, "OPENVPN_USER", "Username", "demo-admin", false)
+        push_field(mut fields, "OPENVPN_PASSWORD", "Password", "fixture-demo-pass-01", true)
+        return fields
+    }
+    push_field(mut fields, "USERNAME", "Username", "demo-admin", false)
+    push_field(mut fields, "PASSWORD", "Password", "fixture-demo-pass-01", true)
+    if icon == "sonarr" || icon == "radarr" || icon == "prowlarr" || icon == "seerr" || icon == "immich" {
+        push_field(mut fields, "API_KEY", "API key", "fixture-demo-api-01", true)
+    }
+    if icon == "immich" {
+        push_field(mut fields, "DB_PASSWORD", "DB password", "fixture-demo-db-01", true)
+    }
+    fields
+}
+
+priv fn service_is(icon: str, stack: str, want: str) -> bool {
+    icon == want || strip_app_affixes(icon) == want || strip_app_affixes(stack) == want
+}
+
+priv fn prefix_belongs(key: str, icon: str, stack: str) -> bool {
+    let ku = key_upper(key)
+    if ku.starts_with("NPM_") { return service_is(icon, stack, "npm") }
+    if ku.starts_with("FILEBROWSER_") { return service_is(icon, stack, "filebrowser") }
+    if ku.starts_with("PORTAINER_") { return service_is(icon, stack, "portainer") }
+    true
+}
+
+priv fn env_line_value(env: str, want: str) -> str {
+    let want_u = key_upper(want)
+    for line in env.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        let eq = trimmed.find("=") ?? trimmed.len()
+        if eq >= trimmed.len() { continue }
+        if key_upper(trimmed[0..eq].trim()) != want_u { continue }
+        let raw = trimmed[(eq + 1)..trimmed.len()].trim()
+        if raw.len() >= 2 && ((raw.starts_with("\"") && raw.ends_with("\"")) || (raw.starts_with("'") && raw.ends_with("'"))) {
+            return raw[1..(raw.len() - 1)].clone()
+        }
+        return raw.clone()
+    }
+    ""
+}
+
+pub fn npm_login_identity(env: str, _compose: str) -> str needs { std.sys.Env } {
+    let pulse = (std.sys.Env.var("PULSE_NPM_EMAIL") ?? "").trim()
+    if !pulse.is_empty() { return pulse }
+    let initial = env_line_value(env, "INITIAL_ADMIN_EMAIL")
+    if !initial.is_empty() { return initial }
+    let npm_admin = env_line_value(env, "NPM_ADMIN_EMAIL")
+    if !npm_admin.is_empty() { return npm_admin }
+    let npm_email = env_line_value(env, "NPM_EMAIL")
+    if !npm_email.is_empty() { return npm_email }
+    ""
+}
+
+pub fn portainer_password_path() -> str needs { std.sys.Env } {
+    let configured = (std.sys.Env.var("PULSE_PORTAINER_PASSWORD_FILE") ?? "").trim()
+    if !configured.is_empty() { return configured }
+    "/host/portainer-admin-password"
+}
+
+pub fn read_portainer_password_file(path: str) -> str needs { std.sys.Fs } {
+    let clean = path.trim()
+    if clean.is_empty() || !file_exists(clean) { return "" }
+    read_text_opt(clean).trim()
+}
+
+priv fn has_identity_field(fields: Vec<CredField>) -> bool {
+    for f in fields {
+        let k = key_upper(f.key)
+        if f.label == "Username" || k.ends_with("_USER") || k.ends_with("_USERNAME") || k == "USER" || k == "USERNAME" || k.contains("EMAIL") { return true }
+    }
+    false
+}
+
+priv fn with_portainer_password(fields: Vec<CredField>, value: str) -> Vec<CredField> {
+    let next: Vec<CredField> = []
+    let replaced: u64 = 0
+    for f in fields {
+        let k = key_upper(f.key)
+        let password = f.label == "Password" || k == "PORTAINER_PASSWORD" || k.ends_with("_PW") || k.contains("PASSWORD")
+        if password {
+            if replaced == 0 {
+                next.push(CredField { key: "PORTAINER_PASSWORD", label: "Password", value: value.clone(), secret: true })
+                replaced += 1
+            }
+        } else {
+            next.push(f.clone())
+        }
+    }
+    if replaced == 0 {
+        next.push(CredField { key: "PORTAINER_PASSWORD", label: "Password", value: value.clone(), secret: true })
+    }
+    next
+}
+
+priv fn env_fields_for(env: str, icon: str, stack: str, compose: str) -> Vec<CredField> needs { std.sys.Fs, std.sys.Env } {
+    let fields: Vec<CredField> = []
+    let prefix = key_upper(stack.replace("-", "_"))
+    for line in env.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        let eq = trimmed.find("=") ?? trimmed.len()
+        if eq >= trimmed.len() { continue }
+        let key = trimmed[0..eq].trim()
+        if !credential_key(key) { continue }
+        let ku = key_upper(key)
+        if !prefix_belongs(key, icon, stack) { continue }
+        if vpn_config_key(key) && icon != "gluetun" && strip_app_affixes(stack) != "gluetun" { continue }
+        let scoped = ku.starts_with("$prefix") || (vpn_credential_key(key) && (icon == "gluetun" || strip_app_affixes(stack) == "gluetun")) || ku.starts_with("DB_") || ku.starts_with("IMMICH_") || ku.starts_with("NPM_") || ku.starts_with("FILEBROWSER_") || ku.starts_with("PORTAINER_") || ku == "USERNAME" || ku == "USER" || ku == "PASSWORD" || ku == "API_KEY" || ku == "APP_PASSWORD"
+        if !scoped && !icon.is_empty() {
+            let icon_prefix = key_upper(icon.replace("-", "_"))
+            if !ku.starts_with(icon_prefix) { continue }
+        }
+        let raw = trimmed[(eq + 1)..trimmed.len()].trim()
+        let shown = if raw.len() >= 2 && ((raw.starts_with("\"") && raw.ends_with("\"")) || (raw.starts_with("'") && raw.ends_with("'"))) { raw[1..(raw.len() - 1)].clone() } else { raw.clone() }
+        push_field(mut fields, key, pretty_cred_label(key), shown, credential_secret(key))
+    }
+    if (service_is(icon, stack, "filebrowser") || service_is(icon, stack, "portainer")) && !has_identity_field(fields) {
+        push_field(mut fields, "USERNAME", "Username", "admin", false)
+    }
+    if service_is(icon, stack, "npm") && !has_identity_field(fields) {
+        push_field(mut fields, "NPM_EMAIL", "Username", npm_login_identity(env, compose), false)
+    }
+    if service_is(icon, stack, "portainer") {
+        let pass = read_portainer_password_file(portainer_password_path())
+        if !pass.is_empty() { return with_portainer_password(fields, pass) }
+    }
+    fields
+}
+
+priv fn service_url(labels_url: str, route: str, fallback: str) -> str {
+    if !labels_url.is_empty() { return labels_url.clone() }
+    if !route.is_empty() { return "https://$route" }
+    fallback.clone()
+}
+
+pub fn credentials_from_env(stack: str, name: str, icon: str, url: str, env: str, containers: Vec<ContainerRow>, compose: str) -> CredentialsReply needs { std.sys.Fs, std.sys.Env } {
+    let services: Vec<CredService> = []
+    if containers.is_empty() {
+        let fields = env_fields_for(env, icon, stack, compose)
+        if !url.is_empty() { push_field(mut fields, "URL", "URL", url, false) }
+        services.push(CredService { id: stack.clone(), name: name.clone(), url: url.clone(), icon: icon.clone(), fields })
+        return CredentialsReply { stack: stack.clone(), services }
+    }
+    for c in containers {
+        let svc_icon = if c.icon.is_empty() { icon.clone() } else { c.icon.clone() }
+        let svc_name = if c.display.is_empty() { c.name.clone() } else { c.display.clone() }
+        let svc_url = if c.name == stack || containers.len() == 1 { url.clone() } else { "" }
+        let fields = env_fields_for(env, svc_icon, c.name, compose)
+        if !svc_url.is_empty() { push_field(mut fields, "URL", "URL", svc_url, false) }
+        services.push(CredService { id: c.name.clone(), name: svc_name, url: svc_url, icon: svc_icon, fields })
+    }
+    CredentialsReply { stack: stack.clone(), services }
+}
+
+pub fn fixture_credentials(store_containers: Vec<LiveContainer>, stack: str) -> Option<CredentialsReply> {
+    let services: Vec<CredService> = []
+    let found = false
+    for c in store_containers {
+        if c.stack == stack || c.name == stack {
+            found = true
+            let icon = resolve_app_icon(c.name, c.service, c.image)
+            let name = display_app_name(label_name(c.labels, ""), c.name, c.service, c.image)
+            let url = service_url(label_get(c.labels, "pulse.url"), label_get(c.labels, "caddy"), "")
+            services.push(CredService { id: c.name.clone(), name, url: url.clone(), icon: icon.clone(), fields: demo_fields(icon, url) })
+        }
+    }
+    if !found { return .None }
+    .Some(CredentialsReply { stack: stack.clone(), services })
+}

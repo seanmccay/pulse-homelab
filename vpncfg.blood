@@ -1,0 +1,115 @@
+namespace pulse
+
+pub fn default_vpn_env() -> str {
+    "# Pulse VPN settings\nVPN_PROVIDER=expressvpn\nVPN_SERVICE_PROVIDER=expressvpn\nVPN_TYPE=openvpn\nSERVER_COUNTRIES=USA\nSERVER_REGIONS=North America\nOPENVPN_USER=demo-admin\nOPENVPN_PASSWORD=fixture-demo-pass-01\nWIREGUARD_PRIVATE_KEY=fixture-demo-wg-key-01\nWIREGUARD_ADDRESSES=10.2.0.2/32\nMEDIA_STACK_NO_VPN=false\nBASE_DOMAIN=lab.arpa\n"
+}
+
+pub fn env_get(text: str, key: str) -> str {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        let eq = trimmed.find("=") ?? trimmed.len()
+        if eq >= trimmed.len() { continue }
+        if trimmed[0..eq].trim() == key {
+            let raw = trimmed[(eq + 1)..trimmed.len()].trim()
+            if raw.len() >= 2 && ((raw.starts_with("\"") && raw.ends_with("\"")) || (raw.starts_with("'") && raw.ends_with("'"))) {
+                return raw[1..(raw.len() - 1)].clone()
+            }
+            return raw.clone()
+        }
+    }
+    ""
+}
+
+pub fn env_has(text: str, key: str) -> bool {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        let eq = trimmed.find("=") ?? trimmed.len()
+        if eq < trimmed.len() && trimmed[0..eq].trim() == key { return true }
+    }
+    false
+}
+
+pub fn env_set(text: str, key: str, value: str) -> str {
+    let out: str = ""
+    let found = false
+    for line in text.lines() {
+        if !out.is_empty() { out.push("\n") }
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") {
+            out.push(line)
+            continue
+        }
+        let eq = trimmed.find("=") ?? trimmed.len()
+        if eq < trimmed.len() && trimmed[0..eq].trim() == key {
+            out.push("$key=$value")
+            found = true
+        } else {
+            out.push(line)
+        }
+    }
+    if !found {
+        if !out.is_empty() && !out.ends_with("\n") { out.push("\n") }
+        out.push("$key=$value\n")
+    } else if text.ends_with("\n") && !out.ends_with("\n") {
+        out.push("\n")
+    }
+    out
+}
+
+priv fn provider_of(text: str) -> str {
+    let named = env_get(text, "VPN_PROVIDER")
+    if !named.is_empty() { return named }
+    let gluetun = env_get(text, "VPN_SERVICE_PROVIDER")
+    if !gluetun.is_empty() { return gluetun }
+    "expressvpn"
+}
+
+priv fn vpn_type_of(text: str) -> str {
+    let t = lower_ascii(env_get(text, "VPN_TYPE"))
+    if t == "wireguard" { "wireguard" } else { "openvpn" }
+}
+
+pub fn vpn_config_from_env(text: str, simulated: bool) -> VpnConfigReply {
+    let no_vpn = env_get(text, "MEDIA_STACK_NO_VPN")
+    VpnConfigReply {
+        provider: provider_of(text)
+        vpn_type: vpn_type_of(text)
+        server_countries: env_get_first(text, ["SERVER_COUNTRIES", "SERVER_COUNTRY", "SERVER_REGIONS"])
+        server_regions: env_get(text, "SERVER_REGIONS")
+        openvpn_user: env_get_first(text, ["OPENVPN_USER", "VPN_USER"])
+        openvpn_password_set: !env_get_first(text, ["OPENVPN_PASSWORD", "VPN_PASSWORD"]).is_empty()
+        wireguard_private_key_set: !env_get(text, "WIREGUARD_PRIVATE_KEY").is_empty()
+        wireguard_addresses: env_get(text, "WIREGUARD_ADDRESSES")
+        media_via_vpn: no_vpn.is_empty() || !truthy(no_vpn)
+        simulated
+    }
+}
+
+pub fn apply_vpn_config(text: str, body: VpnConfigWrite) -> str {
+    let next = if text.trim().is_empty() { default_vpn_env() } else { text.clone() }
+    let provider = if body.provider.trim().is_empty() { provider_of(next) } else { body.provider.trim() }
+    next = env_set(next, "VPN_PROVIDER", provider)
+    next = env_set(next, "VPN_SERVICE_PROVIDER", provider)
+    let vpn_type = if lower_ascii(body.vpn_type.trim()) == "wireguard" { "wireguard" } else { "openvpn" }
+    next = env_set(next, "VPN_TYPE", vpn_type)
+    next = env_set(next, "SERVER_COUNTRIES", body.server_countries.trim())
+    next = env_set(next, "SERVER_REGIONS", body.server_regions.trim())
+    if !body.openvpn_user.trim().is_empty() || env_has(next, "OPENVPN_USER") {
+        if !body.openvpn_user.trim().is_empty() { next = env_set(next, "OPENVPN_USER", body.openvpn_user.trim()) }
+    }
+    if !body.openvpn_password.is_empty() { next = env_set(next, "OPENVPN_PASSWORD", body.openvpn_password) }
+    if !body.wireguard_private_key.is_empty() { next = env_set(next, "WIREGUARD_PRIVATE_KEY", body.wireguard_private_key) }
+    if !body.wireguard_addresses.trim().is_empty() || env_has(next, "WIREGUARD_ADDRESSES") {
+        next = env_set(next, "WIREGUARD_ADDRESSES", body.wireguard_addresses.trim())
+    }
+    next = env_set(next, "MEDIA_STACK_NO_VPN", if body.media_via_vpn { "false" } else { "true" })
+    next
+}
+
+pub fn atomic_write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$path.tmp"
+    std.sys.write_text(tmp, text)?
+    std.sys.Fs.rename(tmp, path)?
+}

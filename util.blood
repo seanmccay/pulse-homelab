@@ -1,0 +1,142 @@
+namespace pulse
+
+priv fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? fallback
+}
+
+priv fn env_flag(name: str) -> bool needs { std.sys.Env } {
+    let v = (std.sys.Env.var(name) ?? "").trim()
+    v == "1" || v == "true" || v == "TRUE" || v == "yes" || v == "on"
+}
+
+priv fn lower_ascii(s: str) -> str {
+    let out: str = ""
+    std.text.reserve(mut out, s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            let d = c + 32
+            out.push(bytes_str([d]))
+        } else {
+            out.push(bytes_str([c]))
+        }
+    }
+    out
+}
+
+priv fn contains_ci(hay: str, needle: str) -> bool {
+    lower_ascii(hay).contains(lower_ascii(needle))
+}
+
+pub fn image_digest_of(image: str) -> str {
+    let marker = "@sha256:"
+    if image.contains(marker) {
+        let parts = image.split(marker)
+        if parts.len() >= 2 { return "sha256:${parts[1]}" }
+    }
+    if image.starts_with("sha256:") { return image.clone() }
+    ""
+}
+
+pub fn short_container_id(id: str) -> str {
+    if id.len() <= 12 { return id.clone() }
+    id[0..12].clone()
+}
+
+priv fn truthy(s: str) -> bool {
+    let v = lower_ascii(s.trim())
+    v == "1" || v == "true" || v == "yes" || v == "on"
+}
+
+priv fn bytes_str(b: [u8]) -> str {
+    std.text.from_utf8_slice(b) ?? ""
+}
+
+priv fn json_cursor(text: str) -> std.json.Cursor {
+    let raw: [u8] = text
+    std.json.Cursor.new(raw)
+}
+
+priv fn json_ok<T: std.Json>(value: T) -> http.Response {
+    http.Response.json(200, value)
+}
+
+priv fn json_err(status: u16, code: str, message: str) -> http.Response {
+    http.Response.error_json(status, code, message)
+}
+
+priv fn path_of(req: http.Request) -> str {
+    bytes_str(req.path())
+}
+
+priv fn query_of(req: http.Request) -> str {
+    bytes_str(req.query())
+}
+
+priv fn query_value(query: str, key: str) -> str {
+    if query.is_empty() { return "" }
+    for part in query.split("&") {
+        let kv = part.split("=")
+        if kv.len() >= 1 && kv[0] == key {
+            if kv.len() >= 2 { return kv[1].clone() }
+            return ""
+        }
+    }
+    ""
+}
+
+priv fn join2(a: str, b: str) -> str {
+    std.path.join(a, b)
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? false
+}
+
+priv fn read_text_opt(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+}
+
+priv fn write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, text)?
+}
+
+priv fn ensure_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path)?
+}
+
+priv fn subst(tmpl: str, key: str, value: str) -> str {
+    let needle: str = r"${"
+    needle.push(key)
+    needle.push(r"}")
+    tmpl.replace(needle, value)
+}
+
+priv fn parse_u64_or(s: str, fallback: u64) -> u64 {
+    std.num.parse_u64(s.trim()) ?? fallback
+}
+
+priv fn parse_hex(s: str) -> u64 {
+    let t = s.trim()
+    let n: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        let d = if c >= '0' && c <= '9' { (c - '0').to_u64() }
+            else if c >= 'a' && c <= 'f' { (c - 'a' + 10).to_u64() }
+            else if c >= 'A' && c <= 'F' { (c - 'A' + 10).to_u64() }
+            else { return n }
+        n = (n << 4) | d
+    }
+    n
+}
+
+priv fn u64_str(n: u64) -> str {
+    let s: str = ""
+    std.text.push_u64(mut s, n)
+    s
+}
+
+priv fn f64_pct(n: f64) -> str {
+    let whole = n.to_u64()
+    "${whole}%"
+}

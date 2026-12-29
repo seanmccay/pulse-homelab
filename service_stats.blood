@@ -1,0 +1,381 @@
+namespace pulse
+
+priv fn stats_timeout() -> http.ClientTimeout {
+    http.ClientTimeout { total_ms: 2500, connect_ms: 1200, headers_ms: 1500, idle_ms: 1500 }
+}
+
+priv fn stats_ttl_ns() -> u64 {
+    20_000_000_000
+}
+
+priv fn stats_env(name: str) -> str needs { std.sys.Env } {
+    (std.sys.Env.var(name) ?? "").trim()
+}
+
+priv fn stats_base(url: str) -> str {
+    let clean = url.trim()
+    if clean.ends_with("/") && clean.len() > 1 { clean[0..(clean.len() - 1)].clone() } else { clean }
+}
+
+priv fn stats_unavailable(id: str) -> ServiceStat {
+    ServiceStat { id: id.clone(), ok: false, summary: "" }
+}
+
+pub fn stats_speed(bps: u64) -> str {
+    if bps < 1024 { return "${u64_str(bps)} B/s" }
+    if bps < 1024 * 1024 {
+        let whole = bps / 1024
+        let frac = ((bps % 1024) * 10) / 1024
+        return "${u64_str(whole)}.${u64_str(frac)} KB/s"
+    }
+    let whole = bps / (1024 * 1024)
+    let frac = ((bps % (1024 * 1024)) * 10) / (1024 * 1024)
+    "${u64_str(whole)}.${u64_str(frac)} MB/s"
+}
+
+priv fn stats_form_encode(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~'
+        if plain {
+            out.push(bytes_str([c]))
+        } else {
+            out.push("%")
+            let hi = c / 16
+            let lo = c % 16
+            out.push(bytes_str([if hi < 10 { 48 + hi } else { 55 + hi }]))
+            out.push(bytes_str([if lo < 10 { 48 + lo } else { 55 + lo }]))
+        }
+    }
+    out
+}
+
+priv fn stats_http(method: str, url: str, header_name: str, header_value: str, body: str, content_type: str) -> Result<(u16, str, str), str> needs { http.Client } {
+    try {
+        let req0 = if method == "POST" { http.ClientRequest.post(url) } else { http.ClientRequest.get(url) }
+        let req1 = if body.is_empty() { req0 } else { req0.with_text_body(body) }
+        let req2 = if content_type.is_empty() { req1 } else { req1.with_header("Content-Type", content_type)? }
+        let req3 = if header_name.is_empty() { req2 } else { req2.with_header(header_name, header_value)? }
+        let resp = http.Client.execute(req3.with_timeout(stats_timeout()))?
+        let text = resp.text()?
+        let cookie = resp.header("set-cookie") ?? ""
+        if resp.status < 200 || resp.status >= 300 { return .Err("unavailable") }
+        .Ok((resp.status, text, cookie))
+    } catch { _ => .Err("unavailable") }
+}
+
+priv fn stats_get(url: str, header_name: str, header_value: str) -> Result<str, str> needs { http.Client } {
+    match stats_http("GET", url, header_name, header_value, "", "") {
+        .Ok(row) => .Ok(row.1)
+        .Err(e) => .Err(e)
+    }
+}
+
+pub fn parse_jellyfin_playing(body: str) -> u64 {
+    let playing: u64 = 0
+    try {
+        let cur = json_cursor(body)
+        while cur.next_elem()? is .Some(el) {
+            if el.get_field("NowPlayingItem")? is .Some(item) {
+                if item.kind()? != std.json.Kind.Null { playing += 1 }
+            }
+        }
+        playing
+    } catch { _ => 0 }
+}
+
+pub fn parse_jellyfin_counts(body: str) -> (u64, u64, u64) {
+    try {
+        let cur = json_cursor(body)
+        (cur.u64_or("MovieCount", 0)?, cur.u64_or("SeriesCount", 0)?, cur.u64_or("EpisodeCount", 0)?)
+    } catch { _ => (0, 0, 0) }
+}
+
+pub fn parse_json_array_len(body: str) -> u64 {
+    let n: u64 = 0
+    try {
+        let cur = json_cursor(body)
+        while cur.next_elem()? is .Some(_) { n += 1 }
+        n
+    } catch { _ => 0 }
+}
+
+pub fn parse_queue_count(body: str) -> u64 {
+    try {
+        json_cursor(body).u64_or("totalCount", 0)?
+    } catch { _ => 0 }
+}
+
+pub fn parse_wanted_missing(body: str) -> u64 {
+    try {
+        json_cursor(body).u64_or("totalRecords", 0)?
+    } catch { _ => 0 }
+}
+
+pub fn parse_prowlarr_enabled(body: str) -> u64 {
+    let n: u64 = 0
+    try {
+        let cur = json_cursor(body)
+        while cur.next_elem()? is .Some(el) {
+            if el.bool_or("enable", false)? { n += 1 }
+        }
+        n
+    } catch { _ => 0 }
+}
+
+pub fn parse_prowlarr_grabs(body: str) -> u64 {
+    let n: u64 = 0
+    try {
+        let cur = json_cursor(body)
+        if cur.get_field("indexers")? is .Some(list) {
+            let rows = list
+            while rows.next_elem()? is .Some(el) {
+                n += el.u64_or("numberOfGrabs", 0)?
+            }
+        }
+        n
+    } catch { _ => 0 }
+}
+
+pub fn parse_qbit_speeds(body: str) -> (u64, u64) {
+    try {
+        let cur = json_cursor(body)
+        (cur.u64_or("dl_info_speed", 0)?, cur.u64_or("up_info_speed", 0)?)
+    } catch { _ => (0, 0) }
+}
+
+priv fn qbit_cookie_name_ok(name: str) -> bool {
+    name == "SID" || name.starts_with("QBT_SID_")
+}
+
+priv fn qbit_cookie_pair(piece: str) -> str {
+    let part = piece.trim()
+    let eq = part.find("=") ?? return ""
+    if eq == 0 { return "" }
+    let name = part[0..eq].trim()
+    let value = part[(eq + 1)..part.len()].trim()
+    if !qbit_cookie_name_ok(name) || value.is_empty() { return "" }
+    "$name=$value"
+}
+
+pub fn parse_qbit_sid(cookie: str) -> str {
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= cookie.len() {
+        let at_end = i == cookie.len()
+        let sep = if at_end { true } else {
+            let c = cookie.byte(i)
+            c == ';' || c == ','
+        }
+        if sep {
+            let pair = qbit_cookie_pair(cookie[start..i])
+            if !pair.is_empty() { return pair }
+            start = i + 1
+        }
+        i += 1
+    }
+    ""
+}
+
+pub fn qbit_login_ok(status: u16, body: str) -> bool {
+    if status == 204 { return true }
+    status == 200 && body.contains("Ok")
+}
+
+pub fn jellyfin_auth_header(key: str) -> str {
+    "MediaBrowser Token=\"$key\""
+}
+
+pub fn jellyfin_summary(playing: u64, movies: u64, series: u64) -> str {
+    "${u64_str(playing)} playing · ${u64_str(movies)} movies · ${u64_str(series)} series"
+}
+
+pub fn sonarr_summary(series: u64, queued: u64, missing: u64) -> str {
+    "${u64_str(series)} series · ${u64_str(queued)} queued · ${u64_str(missing)} missing"
+}
+
+pub fn radarr_summary(movies: u64, queued: u64, missing: u64) -> str {
+    "${u64_str(movies)} movies · ${u64_str(queued)} queued · ${u64_str(missing)} missing"
+}
+
+pub fn prowlarr_summary(indexers: u64, grabs: u64) -> str {
+    "${u64_str(indexers)} indexers · ${u64_str(grabs)} grabs"
+}
+
+pub fn qbittorrent_summary(active: u64, dl: str, up: str) -> str {
+    "${u64_str(active)} active · ↓ $dl · ↑ $up"
+}
+
+pub fn jellyfin_configured() -> bool needs { std.sys.Env } {
+    !stats_env("PULSE_JELLYFIN_URL").is_empty() && !stats_env("PULSE_JELLYFIN_API_KEY").is_empty()
+}
+
+pub fn sonarr_configured() -> bool needs { std.sys.Env } {
+    !stats_env("PULSE_SONARR_URL").is_empty() && !stats_env("PULSE_SONARR_API_KEY").is_empty()
+}
+
+pub fn radarr_configured() -> bool needs { std.sys.Env } {
+    !stats_env("PULSE_RADARR_URL").is_empty() && !stats_env("PULSE_RADARR_API_KEY").is_empty()
+}
+
+pub fn prowlarr_configured() -> bool needs { std.sys.Env } {
+    !stats_env("PULSE_PROWLARR_URL").is_empty() && !stats_env("PULSE_PROWLARR_API_KEY").is_empty()
+}
+
+pub fn qbittorrent_configured() -> bool needs { std.sys.Env } {
+    !stats_env("PULSE_QBITTORRENT_URL").is_empty() && !stats_env("PULSE_QBITTORRENT_USERNAME").is_empty() && !stats_env("PULSE_QBITTORRENT_PASSWORD").is_empty()
+}
+
+pub fn fetch_jellyfin_stats(base: str, key: str) -> ServiceStat needs { http.Client } {
+    if base.trim().is_empty() || key.trim().is_empty() { return stats_unavailable("jellyfin") }
+    let root = stats_base(base)
+    let auth = jellyfin_auth_header(key)
+    match stats_get("$root/Sessions", "Authorization", auth) {
+        .Err(_) => stats_unavailable("jellyfin")
+        .Ok(sessions) => {
+            match stats_get("$root/Items/Counts", "Authorization", auth) {
+                .Err(_) => stats_unavailable("jellyfin")
+                .Ok(counts) => {
+                    let playing = parse_jellyfin_playing(sessions)
+                    let (movies, series, episodes) = parse_jellyfin_counts(counts)
+                    ServiceStat {
+                        id: "jellyfin"
+                        ok: true
+                        summary: jellyfin_summary(playing, movies, series)
+                        playing
+                        movies
+                        series
+                        episodes
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn fetch_arr_stats(id: str, base: str, key: str, library_path: str) -> ServiceStat needs { http.Client } {
+    if base.trim().is_empty() || key.trim().is_empty() { return stats_unavailable(id) }
+    let root = stats_base(base)
+    match stats_get("$root$library_path", "X-Api-Key", key) {
+        .Err(_) => stats_unavailable(id)
+        .Ok(library) => {
+            match stats_get("$root/api/v3/queue/status", "X-Api-Key", key) {
+                .Err(_) => stats_unavailable(id)
+                .Ok(queue) => {
+                    match stats_get("$root/api/v3/wanted/missing?pageSize=1", "X-Api-Key", key) {
+                        .Err(_) => stats_unavailable(id)
+                        .Ok(missing_body) => {
+                            let count = parse_json_array_len(library)
+                            let queued = parse_queue_count(queue)
+                            let missing = parse_wanted_missing(missing_body)
+                            if id == "sonarr" {
+                                ServiceStat { id: "sonarr", ok: true, summary: sonarr_summary(count, queued, missing), series: count, queued, missing }
+                            } else {
+                                ServiceStat { id: "radarr", ok: true, summary: radarr_summary(count, queued, missing), movies: count, queued, missing }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn fetch_sonarr_stats(base: str, key: str) -> ServiceStat needs { http.Client } {
+    fetch_arr_stats("sonarr", base, key, "/api/v3/series")
+}
+
+pub fn fetch_radarr_stats(base: str, key: str) -> ServiceStat needs { http.Client } {
+    fetch_arr_stats("radarr", base, key, "/api/v3/movie")
+}
+
+pub fn fetch_prowlarr_stats(base: str, key: str) -> ServiceStat needs { http.Client } {
+    if base.trim().is_empty() || key.trim().is_empty() { return stats_unavailable("prowlarr") }
+    let root = stats_base(base)
+    match stats_get("$root/api/v1/indexer", "X-Api-Key", key) {
+        .Err(_) => stats_unavailable("prowlarr")
+        .Ok(indexers_body) => {
+            match stats_get("$root/api/v1/indexerstats", "X-Api-Key", key) {
+                .Err(_) => stats_unavailable("prowlarr")
+                .Ok(stats_body) => {
+                    let indexers = parse_prowlarr_enabled(indexers_body)
+                    let grabs = parse_prowlarr_grabs(stats_body)
+                    ServiceStat { id: "prowlarr", ok: true, summary: prowlarr_summary(indexers, grabs), indexers, grabs }
+                }
+            }
+        }
+    }
+}
+
+pub fn fetch_qbittorrent_stats(base: str, user: str, password: str) -> ServiceStat needs { http.Client } {
+    if base.trim().is_empty() || user.trim().is_empty() || password.is_empty() { return stats_unavailable("qbittorrent") }
+    let root = stats_base(base)
+    let body = "username=${stats_form_encode(user)}&password=${stats_form_encode(password)}"
+    match stats_http("POST", "$root/api/v2/auth/login", "", "", body, "application/x-www-form-urlencoded") {
+        .Err(_) => stats_unavailable("qbittorrent")
+        .Ok(login) => {
+            if !qbit_login_ok(login.0, login.1) { return stats_unavailable("qbittorrent") }
+            let cookie = parse_qbit_sid(login.2)
+            if cookie.is_empty() { return stats_unavailable("qbittorrent") }
+            match stats_get("$root/api/v2/transfer/info", "Cookie", cookie) {
+                .Err(_) => stats_unavailable("qbittorrent")
+                .Ok(transfer) => {
+                    match stats_get("$root/api/v2/torrents/info?filter=active", "Cookie", cookie) {
+                        .Err(_) => stats_unavailable("qbittorrent")
+                        .Ok(torrents) => {
+                            let (dl_bps, up_bps) = parse_qbit_speeds(transfer)
+                            let active = parse_json_array_len(torrents)
+                            let dl = stats_speed(dl_bps)
+                            let up = stats_speed(up_bps)
+                            ServiceStat {
+                                id: "qbittorrent"
+                                ok: true
+                                summary: qbittorrent_summary(active, dl, up)
+                                active
+                                dl_bps
+                                up_bps
+                                dl
+                                up
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn collect_service_stats() -> ServiceStatsReply needs { http.Client, std.sys.Env } {
+    let services: Vec<ServiceStat> = []
+    if jellyfin_configured() {
+        services.push(fetch_jellyfin_stats(stats_env("PULSE_JELLYFIN_URL"), stats_env("PULSE_JELLYFIN_API_KEY")))
+    }
+    if sonarr_configured() {
+        services.push(fetch_sonarr_stats(stats_env("PULSE_SONARR_URL"), stats_env("PULSE_SONARR_API_KEY")))
+    }
+    if radarr_configured() {
+        services.push(fetch_radarr_stats(stats_env("PULSE_RADARR_URL"), stats_env("PULSE_RADARR_API_KEY")))
+    }
+    if prowlarr_configured() {
+        services.push(fetch_prowlarr_stats(stats_env("PULSE_PROWLARR_URL"), stats_env("PULSE_PROWLARR_API_KEY")))
+    }
+    if qbittorrent_configured() {
+        services.push(fetch_qbittorrent_stats(stats_env("PULSE_QBITTORRENT_URL"), stats_env("PULSE_QBITTORRENT_USERNAME"), stats_env("PULSE_QBITTORRENT_PASSWORD")))
+    }
+    ServiceStatsReply { services }
+}
+
+pub fn Store.service_stats_cached(store: Store) -> Option<ServiceStatsReply> needs { std.sys.Clock } {
+    if !store.service_stats_ready { return .None }
+    let now = std.sys.Clock.now()
+    if now < store.service_stats_at_ns { return .None }
+    if now - store.service_stats_at_ns > stats_ttl_ns() { return .None }
+    .Some(store.service_stats.clone())
+}
+
+pub fn Store.service_stats_store(mut store: Store, reply: ServiceStatsReply) needs { std.sys.Clock } {
+    store.service_stats = reply.clone()
+    store.service_stats_ready = true
+    store.service_stats_at_ns = std.sys.Clock.now()
+}

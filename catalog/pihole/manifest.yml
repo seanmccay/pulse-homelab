@@ -1,0 +1,11 @@
+id: pihole
+name: Pi-hole
+category: dns
+source: phase4
+description: Local DNS for *.lab.arpa
+vpn: false
+port: 80
+subdomain: pihole
+homepage: https://pi-hole.net/
+github: https://github.com/pi-hole/pi-hole
+image: pihole/pihole:latest

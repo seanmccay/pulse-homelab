@@ -1,0 +1,148 @@
+namespace pulse
+
+priv fn mock_container(name: str, image: str, state: str) -> ContainerRow {
+    ContainerRow {
+        id: "mock-$name"
+        name: name.clone()
+        state: state.clone()
+        status: if state == "running" { "Up 3 hours" } else { "Exited (0) 12 minutes ago" }
+        image: image.clone()
+        icon: resolve_app_icon(name, name, image)
+        ports: ""
+        alert: container_alert(state, if state == "running" { "Up 3 hours" } else { "Exited (0) 12 minutes ago" })
+        display: display_app_name("", name, name, image)
+        digest: if image_digest_of(image).is_empty() { "sha256:mock-$name" } else { image_digest_of(image) }
+        networks: "pulse"
+        project: name.clone()
+        service: name.clone()
+        via_vpn: false
+    }
+}
+
+priv fn mock_stack(
+    id: str, name: str, category: str, description: str, vpn: bool, port: u64, image: str, extra: Vec<ContainerRow>,
+) -> MockStack {
+    let route = "$id.lab.arpa"
+    let url = "https://$route"
+    let primary = mock_container(id, image, "running")
+    primary.ports = "$port:$port/tcp"
+    primary.via_vpn = vpn
+    if vpn { primary.networks = "via gluetun" }
+    let mut_containers: Vec<ContainerRow> = [primary]
+    for c in extra {
+        let row = c.clone()
+        row.via_vpn = vpn && !vpn_gateway_container(row.name)
+        if row.via_vpn { row.networks = "via gluetun" }
+        mut_containers.push(row)
+    }
+    let net = if vpn { "    network_mode: \"service:gluetun\"\n" } else { "    networks:\n      - pulse\n" }
+    let compose: str = "services:\n  $id:\n    image: $image\n    container_name: $id\n    restart: unless-stopped\n$net    labels:\n      pulse.enable: \"true\"\n      pulse.name: \"$name\"\n      pulse.category: \"$category\"\n      caddy: $route\n      caddy.reverse_proxy: \"{{upstreams $port}}\"\n"
+    for extra_row in extra {
+        let extra_name = extra_row.name.clone()
+        let extra_image = extra_row.image.clone()
+        let extra_vpn = vpn && !vpn_gateway_container(extra_name)
+        let extra_net = if extra_vpn { "    network_mode: \"service:gluetun\"\n" } else { "    networks:\n      - pulse\n" }
+        compose.push("  $extra_name:\n    image: $extra_image\n    container_name: $extra_name\n    restart: unless-stopped\n$extra_net")
+    }
+    let n: u64 = 1
+    while n <= 300 {
+        compose.push("    # mock-compose-line $n keeps the Stacks reader long enough to scroll.\n")
+        n += 1
+    }
+    compose.push("# pulse-compose-eof $id\n")
+    let env: str = "PUID=1000\nPGID=1000\nTZ=America/Chicago\nUSERNAME=demo-admin\nPASSWORD=fixture-demo-pass-01\nAPI_KEY=fixture-demo-api-01\nAPP_PASSWORD=fixture-demo-pass-01\nPUBLIC_URL=https://$id.lab.arpa/very/long/path/that/must/wrap/inside/the/env/reader/without/clipping\n"
+    let e: u64 = 1
+    while e <= 28 {
+        env.push("# mock-env-line $e keeps the redacted .env reader long enough to scroll.\n")
+        e += 1
+    }
+    env.push("# pulse-env-eof $id\n")
+    let logs: str = "$name mock log: service ready on port $port\nhealth check passed\n"
+    let g: u64 = 1
+    while g <= 80 {
+        logs.push("2026-12-26T03:00:${g}Z $name health probe ok line $g https://logs.lab.arpa/$id/very/long/path/that/must/wrap/inside/the/reader\n")
+        g += 1
+    }
+    logs.push("pulse-logs-eof $id\n")
+    MockStack {
+        id: id.clone()
+        name: name.clone()
+        category: category.clone()
+        description: description.clone()
+        vpn
+        url
+        route
+        port
+        state: "running"
+        compose
+        env
+        logs
+        containers: mut_containers
+    }
+}
+
+pub fn mock_seed() -> Vec<MockStack> {
+    [
+        mock_stack("jellyfin", "Jellyfin", "media", "Movies and TV with hardware transcoding", false, 8096, "jellyfin/jellyfin:12.4", []),
+        mock_stack("seerr", "Seerr", "media", "Request manager for the media stack", false, 5055, "fallenbagel/jellyseerr:3.5.2", []),
+        mock_stack("immich", "Immich", "photos", "Self-hosted photo library", false, 2283, "ghcr.io/immich-app/immich-server:v3.4.3", [
+            mock_container("immich-ml", "ghcr.io/immich-app/immich-machine-learning:v3.4.3", "running"),
+            mock_container("immich-postgres", "tensorchord/pgvecto-rs:pg16-v0.4.0", "running"),
+            mock_container("immich-redis", "redis:7", "running"),
+        ]),
+        mock_stack("filebrowser", "FileBrowser", "files", "Web file manager for /mnt/media", false, 8086, "gtstef/filebrowser:2.1.0-stable", []),
+        mock_stack("qbittorrent", "qBittorrent", "download", "Torrent client behind Gluetun", true, 8089, "lscr.io/linuxserver/qbittorrent:5.3.1", []),
+        mock_stack("sabnzbd", "SABnzbd", "download", "Usenet client behind Gluetun", true, 8186, "lscr.io/linuxserver/sabnzbd:5.2.0", []),
+        mock_stack("sonarr", "Sonarr", "download", "TV library manager behind Gluetun", true, 8989, "lscr.io/linuxserver/sonarr:4.0.20", []),
+        mock_stack("radarr", "Radarr", "download", "Movie library manager behind Gluetun", true, 7878, "lscr.io/linuxserver/radarr:6.4.4", []),
+        mock_stack("prowlarr", "Prowlarr", "download", "Indexer manager behind Gluetun", true, 8181, "lscr.io/linuxserver/prowlarr:3.1.0", [
+            mock_container("byparr", "ghcr.io/thephaseless/byparr:3.1.1", "running"),
+        ]),
+        mock_media_stack(),
+    ]
+}
+
+priv fn mock_media_stack() -> MockStack {
+    let stack = mock_stack("media", "Media Stack", "system", "Multi-container media stack", false, 18080, "homelab/dashboard:1.0.0", [
+        mock_container("sbx-jellyfin", "jellyfin/jellyfin:12.4", "running"),
+        mock_container("sbx-seerr", "fallenbagel/jellyseerr:3.5.2", "running"),
+        mock_container("sbx-gluetun", "qmcgaw/gluetun:v3.40.0", "running"),
+        mock_container("sbx-deunhealth", "qmcgaw/deunhealth:v0.9.1", "running"),
+        mock_container("sbx-qbittorrent", "lscr.io/linuxserver/qbittorrent:5.3.1", "running"),
+        mock_container("sbx-sabnzbd", "lscr.io/linuxserver/sabnzbd:5.2.0", "running"),
+        mock_container("sbx-sonarr", "lscr.io/linuxserver/sonarr:4.0.20", "running"),
+        mock_container("sbx-radarr", "lscr.io/linuxserver/radarr:6.4.4", "running"),
+        mock_container("sbx-prowlarr", "lscr.io/linuxserver/prowlarr:3.1.0", "running"),
+        mock_container("sbx-byparr", "ghcr.io/thephaseless/byparr:3.1.1", "running"),
+        mock_container("sbx-immich-server", "ghcr.io/immich-app/immich-server:v3.4.3", "running"),
+        mock_container("sbx-immich-ml", "ghcr.io/immich-app/immich-machine-learning:v3.4.3", "running"),
+        mock_container("sbx-immich-postgres", "tensorchord/pgvecto-rs:pg16-v0.4.0", "running"),
+        mock_container("sbx-immich-redis", "redis:7", "running"),
+    ])
+    for i in 0..stack.containers.len() {
+        let name = stack.containers[i].name.clone()
+        if name.contains("qbittorrent") || name.contains("sabnzbd") || name.contains("sonarr") || name.contains("radarr") || name.contains("prowlarr") || name.contains("byparr") {
+            stack.containers[i].via_vpn = true
+            stack.containers[i].networks = "via gluetun"
+        }
+    }
+    stack
+}
+
+pub fn mock_find(stacks: Vec<MockStack>, id: str) -> Option<u64> {
+    for i in 0..stacks.len() {
+        if stacks[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn mock_set_state(mut stacks: Vec<MockStack>, id: str, state: str) -> bool {
+    let .Some(i) = mock_find(stacks, id) else { return false }
+    stacks[i].state = state.clone()
+    for j in 0..stacks[i].containers.len() {
+        stacks[i].containers[j].state = state.clone()
+        stacks[i].containers[j].status = if state == "running" { "Up 1 minute" } else { "Exited (0) just now" }
+        stacks[i].containers[j].alert = container_alert(state, stacks[i].containers[j].status)
+    }
+    true
+}

@@ -1,0 +1,48 @@
+services:
+  immich:
+    image: ghcr.io/immich-app/immich-server:v3.4.3
+    container_name: immich
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    environment:
+      TZ: ${TZ}
+      DB_HOSTNAME: immich-postgres
+      REDIS_HOSTNAME: immich-redis
+    volumes:
+      - ${MEDIA_ROOT}/immich:/usr/src/app/upload
+      - /etc/localtime:/etc/localtime:ro
+    depends_on:
+      - immich-postgres
+      - immich-redis
+    labels:
+      pulse.enable: "true"
+      pulse.name: "Immich"
+      pulse.category: "photos"
+      pulse.description: "Self-hosted photo library"
+      pulse.vpn: "false"
+      pulse.url: "https://${SUBDOMAIN}.${BASE_DOMAIN}"
+      caddy: ${SUBDOMAIN}.${BASE_DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 2283}}"
+  immich-ml:
+    image: ghcr.io/immich-app/immich-machine-learning:v3.4.3
+    container_name: immich-ml
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    volumes:
+      - ${DATA_ROOT}/immich/ml:/cache
+  immich-postgres:
+    image: tensorchord/pgvecto-rs:pg16-v0.4.0
+    container_name: immich-postgres
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    environment:
+      POSTGRES_USER: immich
+      POSTGRES_DB: immich
+      POSTGRES_PASSWORD: ${IMMICH_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT}/immich/postgres:/var/lib/postgresql/data
+  immich-redis:
+    image: redis:7
+    container_name: immich-redis
+    restart: unless-stopped
+    ${NETWORK_BLOCK}

@@ -1,0 +1,1032 @@
+namespace pulse.ui
+
+priv fn app_u64_text(n: u64) -> str { ui_u64_str(n) }
+
+priv fn app_parse_u64(text: str, fallback: u64) -> u64 {
+    let t = text.trim()
+    if t.is_empty() { return fallback }
+    let n: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c < '0' || c > '9' { return fallback }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    n
+}
+
+priv fn hosted_app_cursor(s: Model, slug: str) -> Option<u64> {
+    try {
+        if cursor_of(s.hosted).get_field("apps")? is .Some(list) {
+            let cur = list
+            let i: u64 = 0
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "slug") == slug { return .Some(i) }
+                i += 1
+            }
+        }
+        .None
+    } catch { _ => .None }
+}
+
+priv fn hosted_field(s: Model, slug: str, key: str) -> str {
+    try {
+        if cursor_of(s.hosted).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "slug") == slug { return jstr(el, key) }
+            }
+        }
+        ""
+    } catch { _ => "" }
+}
+
+priv fn hosted_u64(s: Model, slug: str, key: str) -> u64 {
+    try {
+        if cursor_of(s.hosted).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "slug") == slug { return ju64(el, key) }
+            }
+        }
+        0
+    } catch { _ => 0 }
+}
+
+priv fn hosted_bool(s: Model, slug: str, key: str) -> bool {
+    try {
+        if cursor_of(s.hosted).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "slug") == slug { return jbool(el, key) }
+            }
+        }
+        false
+    } catch { _ => false }
+}
+
+priv fn hosted_env_json(s: Model, slug: str) -> str {
+    try {
+        if cursor_of(s.hosted).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "slug") == slug {
+                    if el.get_field("env")? is .Some(env) {
+                        return env_to_json(env)
+                    }
+                }
+            }
+        }
+        "[]"
+    } catch { _ => "[]" }
+}
+
+priv fn env_to_json(env: std.json.Cursor) -> str {
+    let out: str = "["
+    let first = true
+    try {
+        let cur = env
+        while cur.next_elem()? is .Some(row) {
+            if !first { out.push(",") }
+            first = false
+            let sens = if jbool(row, "sensitive") { "true" } else { "false" }
+            let set = if jbool(row, "value_set") || !jstr(row, "value").is_empty() { "true" } else { "false" }
+            out.push("{\"key\":\"${json_escape_ui(jstr(row, "key"))}\",\"value\":\"${json_escape_ui(jstr(row, "value"))}\",\"sensitive\":$sens,\"value_set\":$set}")
+        }
+    } catch { _ => () }
+    out.push("]")
+    out
+}
+
+pub fn hydrate_app_form(mut s: Model) {
+    if s.app_slug.is_empty() { return }
+    if hosted_app_cursor(s, s.app_slug) is .None { return }
+    s.app_name = hosted_field(s, s.app_slug, "name")
+    let mode = hosted_field(s, s.app_slug, "mode")
+    s.app_mode = if mode.is_empty() { "local" } else { mode }
+    s.app_source = hosted_field(s, s.app_slug, "source_path")
+    s.app_image = hosted_field(s, s.app_slug, "image")
+    s.app_cport = app_u64_text(hosted_u64(s, s.app_slug, "container_port"))
+    s.app_hport = app_u64_text(hosted_u64(s, s.app_slug, "host_port"))
+    s.app_health = hosted_field(s, s.app_slug, "health_path")
+    s.app_mount = hosted_field(s, s.app_slug, "data_mount")
+    s.app_tailscale = hosted_bool(s, s.app_slug, "tailscale")
+    s.app_domain = hosted_field(s, s.app_slug, "domain")
+    s.app_env = hosted_env_json(s, s.app_slug)
+}
+
+pub fn hydrate_hosted(mut s: Model) {
+    if s.app_dirty { return }
+    if s.app_creating { return }
+    if s.app_slug.is_empty() {
+        try {
+            if cursor_of(s.hosted).get_field("apps")? is .Some(list) {
+                let cur = list
+                if cur.next_elem()? is .Some(el) { s.app_slug = jstr(el, "slug") }
+            }
+        } catch { _ => () }
+    }
+    hydrate_app_form(mut s)
+}
+
+priv fn app_form_json(s: Model) -> str {
+    let ts = if s.app_tailscale { "true" } else { "false" }
+    "{\"name\":\"${json_escape_ui(s.app_name)}\",\"mode\":\"${json_escape_ui(s.app_mode)}\",\"source_path\":\"${json_escape_ui(s.app_source)}\",\"image\":\"${json_escape_ui(s.app_image)}\",\"container_port\":${app_parse_u64(s.app_cport, 8080)},\"host_port\":${app_parse_u64(s.app_hport, 8501)},\"health_path\":\"${json_escape_ui(s.app_health)}\",\"data_mount\":\"${json_escape_ui(s.app_mount)}\",\"tailscale\":$ts,\"domain\":\"${json_escape_ui(s.app_domain)}\",\"env\":${s.app_env},\"replace_env\":true}"
+}
+
+priv fn app_begin_save(mut s: Model) {
+    if locked_of(s) || s.app_slug.is_empty() || s.app_creating { return }
+    if !s.app_dirty {
+        return
+    }
+    if s.app_save_status == "saving" { return }
+    s.app_save_status = "saving"
+    s.app_save_error = ""
+    s.app_save_token = s.app_edit_gen
+    s.pending = "app-save:${s.app_slug}:${ui_u64_str(s.app_save_token)}:${app_form_json(s)}"
+}
+
+pub fn flush_app_save(mut s: Model) {
+    app_begin_save(mut s)
+}
+
+pub fn hydrate_app_feedback(mut s: Model, text: str) {
+    if text.trim().is_empty() { return }
+    let c = cursor_of(text)
+    let status = jstr(c, "status")
+    let gen = ju64(c, "gen")
+    if status == "saved" {
+        s.app_save_error = ""
+        if gen == 0 || gen == s.app_save_token {
+            s.app_dirty = false
+            s.app_save_status = "saved"
+        }
+    } else if status == "err" {
+        s.app_save_status = "err"
+        s.app_save_error = jstr(c, "error")
+        s.app_dirty = true
+    } else if status == "fade" {
+        if s.app_save_status == "saved" { s.app_save_status = "" }
+    } else if status == "created" {
+        s.app_creating = false
+        s.app_slug = jstr(c, "slug")
+        s.app_dirty = false
+        s.app_pane = 0
+        hydrate_app_form(mut s)
+    }
+}
+
+priv fn app_edit_field(mut s: Model, field: str, move text: str, mut cmds: ui.Cmds<Msg>) {
+    if field == "name" { s.app_name = move text }
+    else if field == "source" { s.app_source = move text }
+    else if field == "image" { s.app_image = move text }
+    else if field == "cport" { s.app_cport = move text }
+    else if field == "hport" { s.app_hport = move text }
+    else if field == "health" { s.app_health = move text }
+    else if field == "mount" { s.app_mount = move text }
+    else if field == "domain" { s.app_domain = move text }
+    else if field.starts_with("env:") {
+        app_env_set_value(mut s, field[4..field.len()].clone(), text)
+    }
+    s.app_save_field = field.clone()
+    s.app_edit_gen += 1
+    s.app_dirty = true
+    if s.app_save_status == "saved" { s.app_save_status = "" }
+    cmds.after(std.time.millis(600), .AppAutosave { gen: s.app_edit_gen })
+}
+
+priv fn app_toggle(mut s: Model, name: str) {
+    if name == "local" { s.app_mode = "local" }
+    else if name == "ci" { s.app_mode = "ci" }
+    else if name == "tailscale" { s.app_tailscale = !s.app_tailscale }
+    else if name == "new-sensitive" { s.app_env_sensitive = !s.app_env_sensitive }
+    else if name == "create" {
+        s.app_creating = true
+        s.app_confirm = ""
+        return
+    } else if name == "cancel-create" {
+        s.app_creating = false
+        return
+    }
+    s.app_save_field = name.clone()
+    s.app_edit_gen += 1
+    s.app_dirty = true
+    app_begin_save(mut s)
+}
+
+priv fn app_new_field(mut s: Model, field: str, move text: str) {
+    if field == "name" { s.new_name = move text }
+    else if field == "source" { s.new_source = move text }
+    else if field == "image" { s.new_image = move text }
+    else if field == "cport" { s.new_cport = move text }
+    else if field == "hport" { s.new_hport = move text }
+    else if field == "health" { s.new_health = move text }
+    else if field == "mount" { s.new_mount = move text }
+}
+
+priv fn app_begin_create(mut s: Model) {
+    if locked_of(s) { return }
+    if s.new_name.trim().is_empty() { return }
+    let ts = "false"
+    s.pending = "app-create:{\"name\":\"${json_escape_ui(s.new_name)}\",\"mode\":\"${json_escape_ui(s.new_mode)}\",\"source_path\":\"${json_escape_ui(s.new_source)}\",\"image\":\"${json_escape_ui(s.new_image)}\",\"container_port\":${app_parse_u64(s.new_cport, 8080)},\"host_port\":${app_parse_u64(s.new_hport, 0)},\"health_path\":\"${json_escape_ui(s.new_health)}\",\"data_mount\":\"${json_escape_ui(s.new_mount)}\",\"tailscale\":$ts}"
+}
+
+priv fn app_confirm_now(mut s: Model) {
+    if s.app_confirm == "delete" {
+        s.pending = "app-delete:${s.app_slug}"
+    } else if s.app_confirm == "rollback" {
+        s.pending = "app-rollback:${s.app_slug}:${s.app_confirm_id}"
+    } else if s.app_confirm == "rotate" {
+        s.pending = "app-rotate:${s.app_slug}"
+    } else if s.app_confirm == "env-delete" {
+        app_env_remove(mut s, s.app_confirm_id)
+        s.app_dirty = true
+        s.app_save_field = "env"
+        app_begin_save(mut s)
+    }
+    s.app_confirm = ""
+    s.app_confirm_id = ""
+}
+
+priv fn env_rows(text: str) -> Vec<(str, str, bool, bool)> {
+    let out: Vec<(str, str, bool, bool)> = []
+    try {
+        let cur = cursor_of(text)
+        while cur.next_elem()? is .Some(row) {
+            out.push((jstr(row, "key"), jstr(row, "value"), jbool(row, "sensitive"), jbool(row, "value_set")))
+        }
+    } catch { _ => () }
+    out
+}
+
+priv fn env_dump(rows: Vec<(str, str, bool, bool)>) -> str {
+    let out: str = "["
+    let i: u64 = 0
+    for row in rows {
+        if i > 0 { out.push(",") }
+        let sens = if row.2 { "true" } else { "false" }
+        let set = if row.3 { "true" } else { "false" }
+        out.push("{\"key\":\"${json_escape_ui(row.0)}\",\"value\":\"${json_escape_ui(row.1)}\",\"sensitive\":$sens,\"value_set\":$set}")
+        i += 1
+    }
+    out.push("]")
+    out
+}
+
+priv fn app_env_set_value(mut s: Model, key: str, value: str) {
+    let rows = env_rows(s.app_env)
+    let next: Vec<(str, str, bool, bool)> = []
+    for row in rows {
+        if row.0 == key { next.push((row.0.clone(), value.clone(), row.2, !value.is_empty() || row.3)) }
+        else { next.push((row.0.clone(), row.1.clone(), row.2, row.3)) }
+    }
+    s.app_env = env_dump(next)
+}
+
+priv fn app_env_toggle_sensitive(mut s: Model, key: str) {
+    let rows = env_rows(s.app_env)
+    let next: Vec<(str, str, bool, bool)> = []
+    for row in rows {
+        if row.0 == key { next.push((row.0.clone(), row.1.clone(), !row.2, row.3)) }
+        else { next.push((row.0.clone(), row.1.clone(), row.2, row.3)) }
+    }
+    s.app_env = env_dump(next)
+    s.app_save_field = "env"
+    s.app_dirty = true
+    app_begin_save(mut s)
+}
+
+priv fn app_env_add(mut s: Model) {
+    let key = s.app_env_key.trim()
+    if key.is_empty() { return }
+    let rows = env_rows(s.app_env)
+    let next: Vec<(str, str, bool, bool)> = []
+    for row in rows {
+        if row.0 != key { next.push((row.0.clone(), row.1.clone(), row.2, row.3)) }
+    }
+    next.push((key.clone(), s.app_env_val.clone(), s.app_env_sensitive, !s.app_env_val.is_empty()))
+    s.app_env = env_dump(next)
+    s.app_env_key = ""
+    s.app_env_val = ""
+    s.app_env_sensitive = false
+    s.app_save_field = "env"
+    s.app_dirty = true
+    app_begin_save(mut s)
+}
+
+priv fn app_env_remove(mut s: Model, key: str) {
+    let rows = env_rows(s.app_env)
+    let next: Vec<(str, str, bool, bool)> = []
+    for row in rows {
+        if row.0 != key { next.push((row.0.clone(), row.1.clone(), row.2, row.3)) }
+    }
+    s.app_env = env_dump(next)
+}
+
+priv fn app_save_label(s: Model) -> str {
+    if s.app_save_status == "saving" { "Saving…" }
+    else if s.app_save_status == "saved" { "✓ Saved" }
+    else if s.app_save_status == "err" {
+        if s.app_save_error.is_empty() { "Could not save app" } else { s.app_save_error.clone() }
+    } else { "" }
+}
+
+priv fn app_state_tone(state: str) -> ui.kit.BadgeTone {
+    if state == "Running" { .Ok }
+    else if state == "Deploying" { .Warn }
+    else if state == "Failed" { .Danger }
+    else { .Neutral }
+}
+
+priv fn app_action_enabled(s: Model, action: str) -> bool {
+    if locked_of(s) { return false }
+    let state = hosted_field(s, s.app_slug, "state")
+    if action == "deploy" { return state != "Deploying" }
+    if action == "start" { return state == "Stopped" || state == "Failed" }
+    if action == "stop" { return state == "Running" }
+    if action == "restart" { return state == "Running" }
+    if action == "delete" { return state != "Deploying" }
+    false
+}
+
+priv fn app_fmt_time(at: str) -> str {
+    if at.len() < 16 { return at.clone() }
+    if at.byte(4) != '-' || at.byte(7) != '-' || at.byte(10) != 'T' { return at.clone() }
+    let month = at[5..7].clone()
+    let day = at[8..10].clone()
+    let hm = at[11..16].clone()
+    let mon = if month == "01" { "Jan" }
+        else if month == "02" { "Feb" }
+        else if month == "03" { "Mar" }
+        else if month == "04" { "Apr" }
+        else if month == "05" { "May" }
+        else if month == "06" { "Jun" }
+        else if month == "07" { "Jul" }
+        else if month == "08" { "Aug" }
+        else if month == "09" { "Sep" }
+        else if month == "10" { "Oct" }
+        else if month == "11" { "Nov" }
+        else if month == "12" { "Dec" }
+        else { return at.clone() }
+    let day_n = if day.starts_with("0") && day.len() == 2 { day[1..2].clone() } else { day }
+    "$mon $day_n, $hm UTC"
+}
+
+priv fn app_rel_status(status: str) -> str {
+    if status == "Deploying" { "Building" } else { status.clone() }
+}
+
+priv fn apps_row_style(mut v: ui.View<Msg>, selected: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if selected { ink(42u8, 16u8, 24u8) } else { ui.Color.clear() })
+        hover_bg: .Some(if selected { ink(42u8, 16u8, 24u8) } else { ink(28u8, 24u8, 30u8) })
+        pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 }
+        clip_children: true
+    })
+}
+
+priv fn app_deploy_btn(mut v: ui.View<Msg>, disabled: bool) {
+    let action_id = v.scope_id().child("deploy").child("action")
+    let hovered = v.is_hovered(action_id)
+    let bg = if disabled { ink(72u8, 28u8, 36u8) } else if hovered { ink(168u8, 28u8, 48u8) } else { ink(196u8, 42u8, 64u8) }
+    let fg = if disabled { ink(196u8, 168u8, 172u8) } else { ink(255u8, 244u8, 246u8) }
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8)
+        bg: .Some(bg)
+        hover_bg: .Some(if disabled { ink(72u8, 28u8, 36u8) } else { ink(168u8, 28u8, 48u8) })
+        pressed_bg: .Some(if disabled { ink(72u8, 28u8, 36u8) } else { ink(140u8, 22u8, 40u8) })
+        border_w: 1.0
+        border: .Some(bg)
+        hover_border: .Some(if disabled { ink(72u8, 28u8, 36u8) } else { ink(220u8, 72u8, 92u8) })
+        radius: 8.0
+        opacity: if disabled { 0.55 } else { 1.0 }
+        color: .Some(fg)
+        pad: ui.Insets.zero()
+    })
+    v.stack("deploy", ui.Box { w: .Fixed { pt: 92.0 }, h: .Fixed { pt: 36.0 } }) { mut v =>
+        if disabled {
+            v.button_box("action", "Deploy", .Fill, .Fill, st, Msg.AckHealth)
+        } else {
+            v.button_box("action", "Deploy", .Fill, .Fill, st, Msg.AppDeploy)
+        }
+        let overlay = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
+        v.row("overlay", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: overlay }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", "rocket", 16.0, 14.0, 2u8, ui.IconTint.Color { color: fg })
+            let lab = v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, ui.FACE_SEMIBOLD)).with_color(fg))
+            v.text_box("lab", "Deploy", .Hug, .Hug, lab)
+        }
+    }
+}
+
+priv fn app_sensitive_btn(mut v: ui.View<Msg>, key: str, on: bool, move msg: Msg) {
+    let action_id = v.scope_id().child(key).child("action")
+    let hovered = v.is_hovered(action_id)
+    let bg = if on { ui.Color.srgb(239u8, 68u8, 68u8, 0.14) } else if hovered { ink(28u8, 24u8, 30u8) } else { ui.Color.clear() }
+    let border = if on { ui.Color.srgb(239u8, 68u8, 68u8, 0.42) } else { ink(72u8, 80u8, 96u8) }
+    let fg = if on { ink(244u8, 176u8, 168u8) } else { ink(196u8, 202u8, 214u8) }
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8)
+        bg: .Some(bg)
+        hover_bg: .Some(if on { ui.Color.srgb(239u8, 68u8, 68u8, 0.2) } else { ink(28u8, 24u8, 30u8) })
+        pressed_bg: .Some(if on { ui.Color.srgb(239u8, 68u8, 68u8, 0.24) } else { ink(36u8, 28u8, 34u8) })
+        border_w: 1.0
+        border: .Some(border)
+        hover_border: .Some(if on { ui.Color.srgb(239u8, 68u8, 68u8, 0.55) } else { ink(120u8, 128u8, 144u8) })
+        radius: 999.0
+        corners: .Capsule
+        color: .Some(fg)
+        pad: ui.Insets.zero()
+    })
+    v.stack(key, ui.Box { w: .Fixed { pt: 92.0 }, h: .Fixed { pt: 28.0 } }) { mut v =>
+        v.button_box("action", "Sensitive", .Fill, .Fill, st, move msg)
+        let overlay = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) })
+        v.row("overlay", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center, justify: .Center, style: overlay }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", "lock", 13.0, 12.0, 2u8, ui.IconTint.Color { color: fg })
+            let lab = v.style(ui.Style.plain().with_font(ui.Font.sized(11.5, ui.FACE_MEDIUM)).with_color(fg))
+            v.text_box("lab", "Sensitive", .Hug, .Hug, lab)
+        }
+    }
+}
+
+priv fn app_env_delete_btn(mut v: ui.View<Msg>, disabled: bool, move msg: Msg) {
+    let action_id = v.scope_id().child("del").child("action")
+    let hovered = v.is_hovered(action_id)
+    let fg = if disabled { ink(112u8, 118u8, 130u8) } else if hovered { ink(244u8, 176u8, 168u8) } else { ink(156u8, 164u8, 176u8) }
+    let bg = if hovered && !disabled { ui.Color.srgb(239u8, 68u8, 68u8, 0.12) } else { ui.Color.clear() }
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8)
+        bg: .Some(bg)
+        hover_bg: .Some(if disabled { ui.Color.clear() } else { ui.Color.srgb(239u8, 68u8, 68u8, 0.12) })
+        pressed_bg: .Some(if disabled { ui.Color.clear() } else { ui.Color.srgb(239u8, 68u8, 68u8, 0.18) })
+        border_w: 1.0
+        border: .Some(if hovered && !disabled { ui.Color.srgb(239u8, 68u8, 68u8, 0.28) } else { ui.Color.clear() })
+        hover_border: .Some(if disabled { ui.Color.clear() } else { ui.Color.srgb(239u8, 68u8, 68u8, 0.28) })
+        radius: 8.0
+        opacity: if disabled { 0.42 } else { 1.0 }
+        color: .Some(fg)
+        pad: ui.Insets.zero()
+    })
+    v.stack("del", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 } }) { mut v =>
+        if disabled {
+            v.button_box("action", "Delete", .Fill, .Fill, st, Msg.AckHealth)
+        } else {
+            v.button_box("action", "Delete", .Fill, .Fill, st, move msg)
+        }
+        let icon_st = v.style(ui.Style { pad: ui.Insets.all(7.0), color: .Some(fg) })
+        v.col("overlay", ui.Box { w: .Fill, h: .Fill, style: icon_st }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", "trash-2", 18.0, 16.0, 2u8, ui.IconTint.Color { color: fg })
+        }
+    }
+}
+
+priv fn app_action_btn(mut v: ui.View<Msg>, key: str, label: str, symbol: str, disabled: bool, move msg: Msg) {
+    let side: f32 = 36.0
+    let icon_box: f32 = 22.0
+    let inset = (side - icon_box) * 0.5
+    let action_id = v.scope_id().child(key).child("action")
+    let hovered = v.is_hovered(action_id)
+    let bg = if disabled { ink(22u8, 24u8, 30u8) } else if hovered { ink(42u8, 22u8, 28u8) } else { ink(24u8, 27u8, 34u8) }
+    let border = if disabled { ink(52u8, 56u8, 66u8) } else if hovered { ink(196u8, 42u8, 64u8) } else { ink(72u8, 80u8, 96u8) }
+    let fg = if disabled { ink(112u8, 118u8, 130u8) } else { ink(244u8, 246u8, 250u8) }
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8)
+        bg: .Some(bg)
+        hover_bg: .Some(if disabled { ink(22u8, 24u8, 30u8) } else { ink(42u8, 22u8, 28u8) })
+        pressed_bg: .Some(if disabled { ink(22u8, 24u8, 30u8) } else { ink(56u8, 16u8, 24u8) })
+        border_w: 1.0
+        border: .Some(border)
+        hover_border: .Some(if disabled { ink(52u8, 56u8, 66u8) } else { ink(196u8, 42u8, 64u8) })
+        radius: 8.0
+        opacity: if disabled { 0.42 } else { 1.0 }
+        color: .Some(fg)
+        pad: ui.Insets.zero()
+    })
+    v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
+        if disabled {
+            v.button_box("action", label, .Fill, .Fill, st, Msg.AckHealth)
+        } else {
+            v.button_box("action", label, .Fill, .Fill, st, move msg)
+        }
+        let icon_st = v.style(ui.Style { pad: ui.Insets.all(inset), color: .Some(fg) })
+        v.col("overlay", ui.Box { w: .Fill, h: .Fill, style: icon_st }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", symbol, icon_box, 18.0, 2u8, ui.IconTint.Color { color: fg })
+        }
+    }
+}
+
+priv fn app_field(mut v: ui.View<Msg>, key: str, field: str, label: str, value: str, save_field: str, save_status: str) {
+    v.col(key, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.row("lbl-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            mute_txt(mut v, "lbl", label)
+            if save_field == field && !save_status.is_empty() {
+                vpn_inline_status(mut v, "field-st", save_status, save_status == "✓ Saved", save_status != "Saving…" && save_status != "✓ Saved")
+            }
+        }
+        v.field("in", label, value, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppField { field: field.clone(), text: move text } })
+    }
+}
+
+priv fn app_field_pair(mut v: ui.View<Msg>, key: str, left_key: str, left_field: str, left_label: str, left_value: str, right_key: str, right_field: str, right_label: str, right_value: str, save_field: str, save_status: str) {
+    v.grid(key, ui.Box { w: .Fill, gap: 10.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]) { mut v =>
+        app_field(mut v, left_key, left_field, left_label, left_value, save_field, save_status)
+        app_field(mut v, right_key, right_field, right_label, right_value, save_field, save_status)
+    }
+}
+
+priv fn draw_app_pending(s: Model, mut v: ui.View<Msg>) {
+    if hosted_bool(s, s.app_slug, "pending_redeploy") {
+        let reason = hosted_field(s, s.app_slug, "pending_reason")
+        mute_txt(mut v, "pending", if reason.is_empty() { "Settings changed — Redeploy to apply" } else { reason })
+    }
+}
+
+priv fn draw_app_tailscale(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, save_label: str) {
+    v.row("ts-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        ui.kit.switch_compact(mut v, "ts", "Tailscale Serve", s.app_tailscale, .AppToggle { name: "tailscale" }, theme)
+        if s.app_save_field == "tailscale" && !save_label.is_empty() {
+            vpn_inline_status(mut v, "ts-st", save_label, s.app_save_status == "saved", s.app_save_status == "err")
+        }
+    }
+    mute_txt(mut v, "ts-url", hosted_field(s, s.app_slug, "tailscale_url"))
+}
+
+priv fn draw_app_domain(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, save_label: str) {
+    v.col("domain-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.row("domain-lbl", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            mute_txt(mut v, "domain-l", "Local domain")
+            if s.app_save_field == "domain" && !save_label.is_empty() {
+                vpn_inline_status(mut v, "domain-st", save_label, save_label == "✓ Saved", save_label != "Saving…" && save_label != "✓ Saved")
+            }
+        }
+        v.field("domain-in", "e.g. garden.home.arpa", s.app_domain, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppField { field: "domain", text: move text } })
+        let shown = s.app_domain.trim()
+        if !shown.is_empty() {
+            let snippet = "127.0.0.1 $shown"
+            v.row("hosts-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                mute_txt(mut v, "hosts-line", snippet)
+                ui.kit.button(mut v, "copy-hosts", "Copy", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, theme, .CopyText { kind: "hosts" })
+            }
+            let sync = hosted_field(s, s.app_slug, "npm_sync").trim()
+            if !sync.is_empty() {
+                mute_txt(mut v, "npm-sync", "NPM sync: $sync")
+            }
+        }
+    }
+}
+
+priv fn apps_body_h(mut v: ui.View<Msg>) -> f32 {
+    let h = v.height() - 40.0
+    if h < 280.0 { 280.0 } else { h }
+}
+
+priv fn apps_pane_h(body_h: f32) -> f32 {
+    let remain = body_h - 96.0
+    if remain < 180.0 { 180.0 } else { remain }
+}
+
+priv fn apps_logs_reader_h(body_h: f32) -> f32 {
+    let remain = body_h - 128.0
+    if remain < 180.0 { 180.0 } else { remain }
+}
+
+pub fn draw_apps(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let body_h = apps_body_h(mut v)
+    v.grid("apps-split", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: 12.0 }, [ui.GridTrack.fixed(292.0), ui.GridTrack.fr(1.0)]) { mut v =>
+        v.col("app-list", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.row("app-head", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center }) { mut v =>
+                let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(16.0, ui.FACE_SEMIBOLD)).with_color(ink(244u8, 246u8, 250u8)))
+                v.text_box("title", "Apps", .Fill, .Hug, title_st)
+                ui.kit.button(mut v, "new-app", "+ New App", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: locked_of(s) }, theme, .AppToggle { name: "create" })
+            }
+            draw_search_field(mut v, "app-q", "Search hosted apps", s.app_search, { move text => .AppSearch { text: move text } }, Msg.ClearAppSearch)
+            hairline_h(mut v, "app-head-rule")
+            v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                let shown: u64 = 0
+                try {
+                    if cursor_of(s.hosted).get_field("apps")? is .Some(list) {
+                        let cur = list
+                        while cur.next_elem()? is .Some(el) {
+                            let slug = jstr(el, "slug")
+                            let name = jstr(el, "name")
+                            let mode = jstr(el, "mode")
+                            let url = jstr(el, "url")
+                            let state = jstr(el, "state")
+                            let port = ju64(el, "host_port")
+                            if matches_search(name, s.app_search) || matches_search(slug, s.app_search) || matches_search(url, s.app_search) {
+                                shown += 1
+                                v.col("ap-wrap-$slug", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                                    let selected = s.app_slug == slug && !s.app_creating
+                                    v.stack("ap-$slug", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, style: apps_row_style(mut v, selected) }) { mut v =>
+                                        let hit = v.style(ui.Style {
+                                            font: ui.Font.sized(0.0, 0u8)
+                                            bg: .Some(ui.Color.clear())
+                                            hover_bg: .Some(ui.Color.clear())
+                                            pressed_bg: .Some(ui.Color.clear())
+                                            color: .Some(ui.Color.clear())
+                                            pad: ui.Insets.zero()
+                                        })
+                                        v.button_box("pick", name, .Fill, .Fill, hit, .PickApp { slug: slug.clone() })
+                                        v.row("vis", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                                            v.decorative()
+                                            let accent = v.style(ui.Style { bg: .Some(if selected { ink(196u8, 42u8, 64u8) } else { ui.Color.clear() }) })
+                                            v.col("accent", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: accent }) { mut v => }
+                                            v.col("ap-copy", ui.Box { w: .Fill, gap: 1.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                                                v.row("top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                                    let name_st = v.style(ui.Style {
+                                                        font: ui.Font.sized(13.0, if selected { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD })
+                                                        color: .Some(ink(244u8, 246u8, 250u8))
+                                                        text_align: .Some(ui.TextAlign.Left)
+                                                    })
+                                                    v.text_box("name", ellipsize_ui(name, 24), .Fill, .Hug, name_st)
+                                                    chip(mut v, "mode", if mode == "ci" { "CI" } else { "Local" }, if mode == "ci" { .Link } else { .Neutral })
+                                                    chip(mut v, "st", state, app_state_tone(state))
+                                                }
+                                                let meta = if url.is_empty() { ":$port" } else { "$url" }
+                                                let meta_st = v.style(ui.Style {
+                                                    font: ui.Font.sized(11.0, ui.FACE_REGULAR)
+                                                    color: .Some(ink(156u8, 164u8, 176u8))
+                                                    text_align: .Some(ui.TextAlign.Left)
+                                                })
+                                                v.text_box("meta", ellipsize_ui(meta, 28), .Fill, .Hug, meta_st)
+                                            }
+                                        }
+                                    }
+                                    hairline_h(mut v, "ap-rule-$slug")
+                                }
+                            }
+                        }
+                    }
+                } catch { _ => txt(mut v, "bad-apps", "Could not parse apps") }
+                if shown == 0 { mute_txt(mut v, "none", "No apps match this search.") }
+            }
+        }
+        v.col("inspect", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: 10.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if s.app_creating {
+                draw_new_app(s, mut v, theme, body_h)
+            } else if s.app_slug.is_empty() {
+                txt(mut v, "pick", "Select an app or create a new one.")
+            } else {
+                draw_app_inspector(s, mut v, theme, body_h)
+            }
+        }
+    }
+    draw_app_action_tooltip(s, mut v)
+}
+
+priv fn draw_new_app(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, body_h: f32) {
+    v.row("new-head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(16.0, ui.FACE_SEMIBOLD)).with_color(ink(244u8, 246u8, 250u8)))
+        v.text_box("title", "New App", .Fill, .Hug, title_st)
+        ui.kit.button(mut v, "cancel-new", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme, .AppToggle { name: "cancel-create" })
+        ui.kit.button(mut v, "create-new", "Create app", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: locked_of(s) }, theme, Msg.AppCreate)
+    }
+    hairline_h(mut v, "new-rule")
+    v.scroll("new-scroll", ui.Box { w: .Fill, h: .Fixed { pt: apps_pane_h(body_h) }, gap: 10.0 }) { mut v =>
+        mute_txt(mut v, "new-name-l", "App name")
+        v.field("new-name", "App name", s.new_name, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppNewField { field: "name", text: move text } })
+        v.row("new-mode", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            mute_txt(mut v, "mode-l", "Deploy mode")
+            ui.kit.button(mut v, "new-local", "Bundled / Local Path", ui.kit.ButtonStyle { kind: if s.new_mode == "local" { .Primary } else { .Secondary }, size: .Sm }, theme, .AppNewMode { mode: "local" })
+            ui.kit.button(mut v, "new-ci", "CI Push Deploy", ui.kit.ButtonStyle { kind: if s.new_mode == "ci" { .Primary } else { .Secondary }, size: .Sm }, theme, .AppNewMode { mode: "ci" })
+        }
+        if s.new_mode == "ci" {
+            mute_txt(mut v, "new-image-l", "Image reference")
+            v.field("new-image", "Image reference", s.new_image, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppNewField { field: "image", text: move text } })
+        } else {
+            mute_txt(mut v, "new-source-l", "Source directory path")
+            v.field("new-source", "Source directory path", s.new_source, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppNewField { field: "source", text: move text } })
+        }
+        v.grid("new-ports", ui.Box { w: .Fill, gap: 10.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]) { mut v =>
+            v.col("new-cport-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                mute_txt(mut v, "new-cport-l", "Container port")
+                v.field("new-cport", "Container port", s.new_cport, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppNewField { field: "cport", text: move text } })
+            }
+            v.col("new-hport-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                mute_txt(mut v, "new-hport-l", "Host port")
+                v.field("new-hport", "Host port", s.new_hport, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppNewField { field: "hport", text: move text } })
+            }
+        }
+        v.grid("new-health-mount", ui.Box { w: .Fill, gap: 10.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]) { mut v =>
+            v.col("new-health-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                mute_txt(mut v, "new-health-l", "Health check path")
+                v.field("new-health", "Health check path", s.new_health, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppNewField { field: "health", text: move text } })
+            }
+            v.col("new-mount-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                mute_txt(mut v, "new-mount-l", "Persistent data mount")
+                v.field("new-mount", "Persistent data mount", s.new_mount, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppNewField { field: "mount", text: move text } })
+            }
+        }
+    }
+}
+
+priv fn draw_app_inspector(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, body_h: f32) {
+    let pane_h = apps_pane_h(body_h)
+    let name = if s.app_name.is_empty() { hosted_field(s, s.app_slug, "name") } else { s.app_name.clone() }
+    let mode = s.app_mode.clone()
+    let url = hosted_field(s, s.app_slug, "url")
+    let state = hosted_field(s, s.app_slug, "state")
+    v.row("sel-row", ui.Box { w: .Fill, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.col("sel-copy", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.row("sel-title", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                let sel_st = v.style(ui.Style.plain().with_font(ui.Font.sized(16.0, ui.FACE_SEMIBOLD)).with_color(ink(244u8, 246u8, 250u8)))
+                v.text_box("sel", ellipsize_ui(name, 28), .Hug, .Hug, sel_st)
+                chip(mut v, "mode", if mode == "ci" { "CI" } else { "Local" }, if mode == "ci" { .Link } else { .Neutral })
+                chip(mut v, "st", state, app_state_tone(state))
+            }
+            if url.starts_with("http://") || url.starts_with("https://") {
+                v.row("url-row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    v.col("ext-wrap", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }) { mut v =>
+                        v.decorative()
+                        v.system_symbol("ext", "external-link", 16.0, 14.0, 2u8, ui.IconTint.Color { color: ink(196u8, 214u8, 255u8) })
+                    }
+                    let url_st = v.style(ui.Style {
+                        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+                        color: .Some(ink(196u8, 214u8, 255u8))
+                        bg: .Some(ui.Color.clear())
+                        pad: ui.Insets.zero()
+                    })
+                    v.button_box("url", url, .Hug, .Hug, url_st, .OpenApp { url: url.clone() })
+                }
+            }
+        }
+        v.row("acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            if s.app_confirm == "delete" {
+                txt(mut v, "del-q", "Delete app?")
+                ui.kit.button(mut v, "del-yes", "Confirm", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme, Msg.AppConfirm)
+                ui.kit.button(mut v, "del-no", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme, Msg.AppCancel)
+            } else {
+                app_deploy_btn(mut v, !app_action_enabled(s, "deploy"))
+                app_action_btn(mut v, "start", "Start", "play", !app_action_enabled(s, "start"), .AppAction { name: "start" })
+                app_action_btn(mut v, "stop", "Stop", "square", !app_action_enabled(s, "stop"), .AppAction { name: "stop" })
+                app_action_btn(mut v, "restart", "Restart", "refresh-cw", !app_action_enabled(s, "restart"), .AppAction { name: "restart" })
+                app_action_btn(mut v, "delete", "Delete", "trash-2", !app_action_enabled(s, "delete"), Msg.AppDelete)
+            }
+        }
+    }
+    v.row("panes", ui.Box { gap: 6.0 }) { mut v =>
+        ui.kit.button(mut v, "p-config", "Config", ui.kit.ButtonStyle { kind: if s.app_pane == 0 { .Primary } else { .Secondary }, size: .Sm }, theme, .AppPane { pane: 0 })
+        ui.kit.button(mut v, "p-deploys", "Deployments", ui.kit.ButtonStyle { kind: if s.app_pane == 1 { .Primary } else { .Secondary }, size: .Sm }, theme, .AppPane { pane: 1 })
+        ui.kit.button(mut v, "p-env", "Env & Secrets", ui.kit.ButtonStyle { kind: if s.app_pane == 2 { .Primary } else { .Secondary }, size: .Sm }, theme, .AppPane { pane: 2 })
+        ui.kit.button(mut v, "p-logs", "Logs", ui.kit.ButtonStyle { kind: if s.app_pane == 3 { .Primary } else { .Secondary }, size: .Sm }, theme, .AppPane { pane: 3 })
+    }
+    if s.app_pane == 0 {
+        v.scroll("config-scroll", ui.Box { w: .Fill, h: .Fixed { pt: pane_h }, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            draw_app_config(s, mut v, theme)
+        }
+    } else if s.app_pane == 1 {
+        v.scroll("deploy-scroll", ui.Box { w: .Fill, h: .Fixed { pt: pane_h }, gap: 0.0 }) { mut v =>
+            draw_app_deployments(s, mut v, theme)
+        }
+    } else if s.app_pane == 2 {
+        v.scroll("env-scroll", ui.Box { w: .Fill, h: .Fixed { pt: pane_h }, gap: 8.0 }) { mut v =>
+            draw_app_env(s, mut v, theme)
+        }
+    } else {
+        draw_app_logs(s, mut v, theme, body_h)
+    }
+}
+
+priv fn draw_app_config(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let save_label = app_save_label(s)
+    v.row("mode-row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        mute_txt(mut v, "mode-l", "Deploy mode")
+        ui.kit.button(mut v, "mode-local", "Bundled / Local Path", ui.kit.ButtonStyle { kind: if s.app_mode == "local" { .Primary } else { .Secondary }, size: .Sm, disabled: locked_of(s) }, theme, .AppToggle { name: "local" })
+        ui.kit.button(mut v, "mode-ci", "CI Push Deploy", ui.kit.ButtonStyle { kind: if s.app_mode == "ci" { .Primary } else { .Secondary }, size: .Sm, disabled: locked_of(s) }, theme, .AppToggle { name: "ci" })
+        if (s.app_save_field == "local" || s.app_save_field == "ci") && !save_label.is_empty() {
+            vpn_inline_status(mut v, "mode-st", save_label, s.app_save_status == "saved", s.app_save_status == "err")
+        }
+    }
+    hairline_h(mut v, "cfg-rule")
+    if s.app_mode == "ci" {
+        app_field(mut v, "f-image", "image", "Image reference", s.app_image, s.app_save_field, save_label)
+        app_field(mut v, "f-source", "source", "Local build path", s.app_source, s.app_save_field, save_label)
+        let webhook = hosted_field(s, s.app_slug, "webhook_url")
+        v.row("hook-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.col("hook-copy", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                mute_txt(mut v, "hook-l", "Webhook URL")
+                txt(mut v, "hook-v", "POST $webhook")
+            }
+            ui.kit.button(mut v, "copy-hook", "Copy", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme, .CopyText { kind: "webhook" })
+        }
+        hairline_h(mut v, "hook-rule")
+        v.row("tok-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.col("tok-copy", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                mute_txt(mut v, "tok-l", "Deploy token")
+                txt(mut v, "tok-v", "••••••••")
+            }
+            ui.kit.button(mut v, "copy-tok", "Copy", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme, .CopyText { kind: "token" })
+            if s.app_confirm == "rotate" {
+                txt(mut v, "rot-q", "Rotate token?")
+                ui.kit.button(mut v, "rot-yes", "Confirm", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme, Msg.AppConfirm)
+                ui.kit.button(mut v, "rot-no", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme, Msg.AppCancel)
+            } else {
+                ui.kit.button(mut v, "rotate", "Rotate", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: locked_of(s) }, theme, Msg.AppRotate)
+            }
+        }
+        hairline_h(mut v, "tok-rule")
+        v.row("snip-h", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            mute_txt(mut v, "snip-l", "CI snippet")
+            v.spacer("snip-gap", .Fill, .Hug)
+            ui.kit.button(mut v, "copy-snip", "Copy", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme, .CopyText { kind: "snippet" })
+        }
+        let snippet = hosted_field(s, s.app_slug, "ci_snippet").trim()
+        let pane = v.style(ui.Style {
+            bg: .Some(ink(14u8, 16u8, 22u8))
+            radius: 8.0
+            pad: ui.Insets.xy(8.0, 8.0)
+            clip_children: true
+        })
+        v.col("snip", ui.Box { w: .Fill, gap: 2.0, style: pane }) { mut v =>
+            let lines = snippet.lines()
+            for i in 0..lines.len() {
+                let line = if i == 0 { lines[i].trim() } else { lines[i].clone() }
+                mono_txt(mut v, "sl$i", if line.is_empty() { " " } else { line }, ink(226u8, 230u8, 236u8))
+            }
+        }
+        hairline_h(mut v, "ci-port-rule")
+        app_field_pair(mut v, "ports", "f-cport", "cport", "Container port", s.app_cport, "f-hport", "hport", "Host port", s.app_hport, s.app_save_field, save_label)
+        app_field_pair(mut v, "health-mount", "f-health", "health", "Health check path", s.app_health, "f-mount", "mount", "Persistent data mount", s.app_mount, s.app_save_field, save_label)
+        if !s.app_mount.trim().is_empty() {
+            mute_txt(mut v, "vol", "Named volume pulse-app-${s.app_slug}-data → ${s.app_mount}")
+        }
+        draw_app_tailscale(s, mut v, theme, save_label)
+        draw_app_domain(s, mut v, theme, save_label)
+        draw_app_pending(s, mut v)
+    } else {
+        app_field(mut v, "f-source", "source", "Source directory path", s.app_source, s.app_save_field, save_label)
+        app_field_pair(mut v, "ports", "f-cport", "cport", "Container port", s.app_cport, "f-hport", "hport", "Host port", s.app_hport, s.app_save_field, save_label)
+        app_field_pair(mut v, "health-mount", "f-health", "health", "Health check path", s.app_health, "f-mount", "mount", "Persistent data mount", s.app_mount, s.app_save_field, save_label)
+        if !s.app_mount.trim().is_empty() {
+            mute_txt(mut v, "vol", "Named volume pulse-app-${s.app_slug}-data → ${s.app_mount}")
+        }
+        draw_app_tailscale(s, mut v, theme, save_label)
+        draw_app_domain(s, mut v, theme, save_label)
+        draw_app_pending(s, mut v)
+    }
+}
+
+priv fn draw_app_deployments(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    try {
+        if cursor_of(s.hosted).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "slug") == s.app_slug {
+                    if el.get_field("releases")? is .Some(rels) {
+                        let rc = rels
+                        let i: u64 = 0
+                        while rc.next_elem()? is .Some(rel) {
+                            let id = jstr(rel, "id")
+                            let status = jstr(rel, "status")
+                            let dur = ju64(rel, "duration_ms")
+                            let secs = dur / 1000
+                            let current = jbool(rel, "current")
+                            let rolled = jbool(rel, "rolled_back")
+                            let source = jstr(rel, "source")
+                            let refn = jstr(rel, "ref")
+                            let commit = jstr(rel, "commit")
+                            let at = jstr(rel, "at")
+                            let src_line = if source == "ci" {
+                                if commit.is_empty() { "ci · $refn" } else { "ci · $refn · $commit" }
+                            } else { "local" }
+                            let shown_status = app_rel_status(status)
+                            v.col("rel-wrap-$id", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                                v.row("rel-$id", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 }, gap: 10.0, align: .Center, style: dense_row_style(mut v, current) }) { mut v =>
+                                    v.row("left", ui.Box { w: .Fixed { pt: 196.0 }, gap: 8.0, align: .Center }) { mut v =>
+                                        let id_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_MONO)).with_color(ink(244u8, 246u8, 250u8)))
+                                        v.text_box("id", id, .Fixed { pt: 56.0 }, .Hug, id_st)
+                                        chip(mut v, "st", shown_status, if status == "Ready" { .Ok } else if status == "Deploying" { .Warn } else { .Danger })
+                                        mute_txt(mut v, "dur", "${secs}s")
+                                    }
+                                    v.col("meta", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                        txt(mut v, "src", src_line)
+                                        mute_txt(mut v, "at", app_fmt_time(at))
+                                    }
+                                    let confirming = s.app_confirm == "rollback" && s.app_confirm_id == id
+                                    v.row("right", ui.Box { w: if confirming { .Hug } else { .Fixed { pt: 188.0 } }, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+                                        if current { chip(mut v, "cur", "Current", .Accent) }
+                                        else if rolled { chip(mut v, "rb", "Rolled Back", .Neutral) }
+                                        if s.app_confirm == "rollback" && s.app_confirm_id == id {
+                                            txt(mut v, "rb-q", "Rollback to $id?")
+                                            ui.kit.button(mut v, "rb-yes", "Confirm", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme, Msg.AppConfirm)
+                                            ui.kit.button(mut v, "rb-no", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme, Msg.AppCancel)
+                                        } else if !current && status == "Ready" {
+                                            ui.kit.button(mut v, "rb", "Rollback", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: locked_of(s) }, theme, .AppRollback { id: id.clone() })
+                                        }
+                                    }
+                                }
+                                hairline_h(mut v, "rel-rule-$id")
+                            }
+                            i += 1
+                        }
+                        if i == 0 { mute_txt(mut v, "no-rel", "No deployments yet.") }
+                    }
+                }
+            }
+        }
+    } catch { _ => txt(mut v, "bad-rel", "Could not parse deployments") }
+}
+
+priv fn draw_app_env(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let save_label = app_save_label(s)
+    if s.app_save_field == "env" && !save_label.is_empty() {
+        vpn_inline_status(mut v, "env-st", save_label, s.app_save_status == "saved", s.app_save_status == "err")
+    }
+    if hosted_bool(s, s.app_slug, "pending_redeploy") {
+        let reason = hosted_field(s, s.app_slug, "pending_reason")
+        if reason.contains("Env") {
+            mute_txt(mut v, "env-pending", if reason.is_empty() { "Env changed — Redeploy to apply" } else { reason })
+        }
+    }
+    let rows = env_rows(s.app_env)
+    let i: u64 = 0
+    for row in rows {
+        v.col("env-wrap-$i", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            v.row("env-$i", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                let key_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, ui.FACE_MONO)).with_color(ink(232u8, 168u8, 176u8)))
+                v.text_box("k", row.0, .Fixed { pt: 180.0 }, .Hug, key_st)
+                let shown = if row.2 && row.1.is_empty() { "••••••••" } else { row.1.clone() }
+                v.field("v", "Value for ${row.0}", shown, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppField { field: "env:${row.0}", text: move text } })
+                app_sensitive_btn(mut v, "sens", row.2, .AppEnvSensitive { key: row.0.clone() })
+                if s.app_confirm == "env-delete" && s.app_confirm_id == row.0 {
+                    txt(mut v, "ed-q", "Delete ${row.0}?")
+                    ui.kit.button(mut v, "ed-yes", "Confirm", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme, Msg.AppConfirm)
+                    ui.kit.button(mut v, "ed-no", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme, Msg.AppCancel)
+                } else {
+                    app_env_delete_btn(mut v, locked_of(s), .AppEnvDelete { key: row.0.clone() })
+                }
+            }
+            hairline_h(mut v, "env-rule-$i")
+        }
+        i += 1
+    }
+    v.row("add-env", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        v.field("nk", "Variable name", s.app_env_key, ui.FieldSpec { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 32.0 } }, { move text => .AppEnvKey { text: move text } })
+        v.field("nv", "New variable value", s.app_env_val, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .AppEnvVal { text: move text } })
+        app_sensitive_btn(mut v, "ns", s.app_env_sensitive, .AppToggle { name: "new-sensitive" })
+        ui.kit.button(mut v, "add", "+ Add variable", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: locked_of(s) }, theme, Msg.AppEnvAdd)
+    }
+}
+
+priv fn draw_app_logs(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, body_h: f32) {
+    let logs = jstr(cursor_of(s.hosted_logs), "logs")
+    let title = if s.app_log_kind == "build" { "Last build log" } else { "Runtime logs" }
+    v.row("log-switch", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        ui.kit.button(mut v, "rt", "Runtime logs", ui.kit.ButtonStyle { kind: if s.app_log_kind == "runtime" { .Primary } else { .Secondary }, size: .Sm }, theme, .AppLogKind { kind: "runtime" })
+        ui.kit.button(mut v, "bd", "Last build log", ui.kit.ButtonStyle { kind: if s.app_log_kind == "build" { .Primary } else { .Secondary }, size: .Sm }, theme, .AppLogKind { kind: "build" })
+    }
+    fill_reader_card(mut v, "app-logs", title, logs, true, apps_logs_reader_h(body_h), theme) { mut v =>
+        draw_code_reader(s, mut v, "app-logs", if logs.is_empty() { "No logs yet." } else { logs }, false)
+    }
+}
+
+priv fn app_action_tip_right(label: str) -> f32 {
+    if label == "Delete" { 20.0 }
+    else if label == "Restart" { 62.0 }
+    else if label == "Stop" { 104.0 }
+    else if label == "Start" { 146.0 }
+    else { 146.0 }
+}
+
+priv fn draw_app_action_tooltip(s: Model, mut v: ui.View<Msg>) {
+    if s.tab != 1 || s.app_slug.is_empty() || s.app_creating || s.app_confirm == "delete" { return }
+    let label = ""
+    let base = ui.key("root").child("shell").child("main").child("body").child("apps-split").child("inspect").child("sel-row").child("acts")
+    if v.is_hovered(base.child("start").child("action")) { label = "Start" }
+    else if v.is_hovered(base.child("stop").child("action")) { label = "Stop" }
+    else if v.is_hovered(base.child("restart").child("action")) { label = "Restart" }
+    else if v.is_hovered(base.child("delete").child("action")) { label = "Delete" }
+    if label.is_empty() { return }
+    let overlay = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("app-tip-layer", ui.Box { w: .Fill, h: .Fill, style: overlay }) { mut v =>
+        v.spacer("app-tip-top", .Fill, .Fixed { pt: 64.0 })
+        v.row("app-tip-row", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.spacer("app-tip-left", .Fill, .Hug)
+            let tip = v.style(ui.Style {
+                overlay: true
+                blocks_input: false
+                bg: .Some(ink(28u8, 16u8, 20u8))
+                border_w: 1.0
+                border: .Some(ink(196u8, 42u8, 64u8))
+                radius: 6.0
+                pad: ui.Insets.xy(8.0, 4.0)
+                shadow_blur: 12.0
+                shadow_dy: 4.0
+                shadow_alpha: 0.4
+            })
+            v.row("app-tip", ui.Box { w: .Hug, h: .Hug, style: tip }) { mut v =>
+                v.describe(0u8, label)
+                let tip_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MEDIUM)).with_color(ink(255u8, 236u8, 238u8)))
+                v.text_box("app-tip-label", label, .Hug, .Hug, tip_st)
+            }
+            v.spacer("app-tip-right", .Fixed { pt: app_action_tip_right(label) }, .Hug)
+        }
+        v.spacer("app-tip-bot", .Fill, .Fill)
+    }
+}
+
+pub fn app_ui_json(s: Model) -> str {
+    "{\"save\":\"${json_escape_ui(s.app_save_status)}\",\"slug\":\"${json_escape_ui(s.app_slug)}\",\"pane\":${s.app_pane},\"creating\":${if s.app_creating { "true" } else { "false" }}}"
+}

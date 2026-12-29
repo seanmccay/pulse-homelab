@@ -1,0 +1,10 @@
+id: sonarr
+name: Sonarr
+category: download
+source: phase0
+description: TV library manager behind Gluetun
+vpn: true
+port: 8989
+subdomain: sonarr
+homepage: https://sonarr.tv/
+github: https://github.com/Sonarr/Sonarr

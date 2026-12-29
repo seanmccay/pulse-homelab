@@ -1,0 +1,216 @@
+namespace pulse
+
+pub fn env_get_first(text: str, keys: Vec<str>) -> str {
+    for key in keys {
+        let value = env_get(text, key)
+        if !value.is_empty() { return value }
+    }
+    ""
+}
+
+pub fn merge_missing_env(base: str, extra: str) -> str {
+    let out = if base.trim().is_empty() { extra.clone() } else { base.clone() }
+    if extra.trim().is_empty() { return out }
+    for line in extra.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        let eq = trimmed.find("=") ?? trimmed.len()
+        if eq >= trimmed.len() { continue }
+        let key = trimmed[0..eq].trim()
+        if key.is_empty() { continue }
+        if env_has(out, key) && !env_get(out, key).is_empty() { continue }
+        let add = env_get(extra, key)
+        if add.is_empty() { continue }
+        out = env_set(out, key, add)
+    }
+    out
+}
+
+pub fn env_from_pairs(pairs: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for pair in pairs {
+        if pair.0.is_empty() { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push("${pair.0}=${pair.1}")
+    }
+    if !out.is_empty() { out.push("\n") }
+    out
+}
+
+priv fn leading_spaces(line: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == ' ' { n += 1 } else { break }
+    }
+    n
+}
+
+priv fn service_header(line: str, service: str) -> bool {
+    let trimmed = line.trim()
+    trimmed == "$service:" || trimmed == "\"$service\":" || trimmed == "'$service':"
+}
+
+priv fn compose_service_via_vpn(compose: str, service: str) -> bool {
+    let inside = false
+    let indent: u64 = 0
+    for line in compose.lines() {
+        if !inside {
+            if service_header(line, service) {
+                inside = true
+                indent = leading_spaces(line)
+            }
+            continue
+        }
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        if leading_spaces(line) <= indent { break }
+        if trimmed.starts_with("network_mode:") {
+            let mode = trimmed[13..trimmed.len()].trim().replace("\"", "").replace("'", "")
+            let peer = network_mode_peer(mode)
+            if peer.contains("gluetun") { return true }
+        }
+    }
+    false
+}
+
+pub fn compose_service_has_ports(compose: str, service: str) -> bool {
+    let inside = false
+    let indent: u64 = 0
+    for line in compose.lines() {
+        if !inside {
+            if service_header(line, service) {
+                inside = true
+                indent = leading_spaces(line)
+            }
+            continue
+        }
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        if leading_spaces(line) <= indent { break }
+        if trimmed.starts_with("ports:") { return true }
+    }
+    false
+}
+
+pub fn set_compose_service_vpn(compose: str, service: str, via_vpn: bool) -> Result<str, str> {
+    if service.trim().is_empty() { return .Err("service name is empty") }
+    if vpn_gateway_container(service) { return .Err("Gluetun is the VPN gateway and cannot route through itself") }
+    if via_vpn && compose_service_has_ports(compose, service) {
+        return .Err("Move published ports to Gluetun before routing this service via VPN")
+    }
+    let lines = compose.lines()
+    let out: str = ""
+    let found = false
+    let inside = false
+    let indent: u64 = 0
+    let skip_networks = false
+    let networks_indent: u64 = 0
+    let inserted = false
+    for line in lines {
+        if inside && skip_networks {
+            let trimmed = line.trim()
+            if trimmed.is_empty() || leading_spaces(line) > networks_indent {
+                continue
+            }
+            skip_networks = false
+        }
+        if !inside {
+            if service_header(line, service) {
+                found = true
+                inside = true
+                indent = leading_spaces(line)
+                if !out.is_empty() { out.push("\n") }
+                out.push(line)
+                let pad = ""
+                let n: u64 = 0
+                while n < indent + 2 {
+                    pad.push(" ")
+                    n += 1
+                }
+                if via_vpn { out.push("\n${pad}network_mode: \"service:gluetun\"") }
+                else {
+                    out.push("\n${pad}networks:")
+                    out.push("\n${pad}  - pulse")
+                }
+                inserted = true
+                continue
+            }
+            if !out.is_empty() || !compose.is_empty() {
+                if !out.is_empty() { out.push("\n") }
+                out.push(line)
+            }
+            continue
+        }
+        let trimmed = line.trim()
+        if !trimmed.is_empty() && !trimmed.starts_with("#") && leading_spaces(line) <= indent {
+            inside = false
+            if !out.is_empty() { out.push("\n") }
+            out.push(line)
+            continue
+        }
+        if trimmed.starts_with("network_mode:") { continue }
+        if trimmed.starts_with("networks:") {
+            skip_networks = true
+            networks_indent = leading_spaces(line)
+            continue
+        }
+        if !out.is_empty() { out.push("\n") }
+        out.push(line)
+    }
+    if !found || !inserted { return .Err("service $service was not found in compose.yml") }
+    if compose.ends_with("\n") && !out.ends_with("\n") { out.push("\n") }
+    .Ok(out)
+}
+
+priv fn peer_is_gluetun_name(peer: str) -> bool {
+    let token = canon_token(peer)
+    if token.is_empty() { return false }
+    token.contains("gluetun") || strip_app_affixes(token) == "gluetun"
+}
+
+priv fn peer_matches_container(peer: str, c: LiveContainer) -> bool {
+    if peer.is_empty() { return false }
+    if c.id == peer || (!c.id.is_empty() && peer.len() >= 12 && c.id.starts_with(peer)) { return true }
+    let want = canon_token(peer)
+    if want.is_empty() { return false }
+    if canon_token(c.name) == want || canon_token(c.service) == want { return true }
+    strip_app_affixes(c.name) == want || strip_app_affixes(c.service) == want
+}
+
+pub fn container_via_vpn(c: LiveContainer, containers: Vec<LiveContainer>) -> bool {
+    if vpn_gateway_container(c.name) || vpn_gateway_container(c.service) { return false }
+    let peer = network_mode_peer(c.network_mode)
+    if peer.is_empty() { return false }
+    if peer_is_gluetun_name(peer) { return true }
+    for other in containers {
+        if peer_matches_container(peer, other) {
+            return vpn_gateway_container(other.name) || vpn_gateway_container(other.service)
+        }
+    }
+    false
+}
+
+pub fn container_networks_label(c: LiveContainer, via_vpn: bool) -> str {
+    if via_vpn && c.networks.trim().is_empty() { return "via gluetun" }
+    c.networks.clone()
+}
+
+priv fn health_is_running(state: str, status: str) -> bool {
+    let st = lower_ascii(state)
+    if st == "running" { return true }
+    let text = lower_ascii(status)
+    text.starts_with("up ") || text == "up" || text.contains("running")
+}
+
+pub fn health_line_for(containers: Vec<LiveContainer>, needle: str) -> str {
+    let want = lower_ascii(needle)
+    for c in containers {
+        let blob = lower_ascii("${c.name} ${c.service} ${c.image}")
+        if blob.contains(want) && health_is_running(c.state, c.status) {
+            let state = if c.state.is_empty() { "running" } else { c.state.clone() }
+            let status = if c.status.is_empty() { state.clone() } else { c.status.clone() }
+            return "$state · $status"
+        }
+    }
+    ""
+}

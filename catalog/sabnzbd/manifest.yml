@@ -1,0 +1,10 @@
+id: sabnzbd
+name: SABnzbd
+category: download
+source: phase0
+description: Usenet client behind Gluetun
+vpn: true
+port: 8186
+subdomain: sabnzbd
+homepage: https://sabnzbd.org/
+github: https://github.com/sabnzbd/sabnzbd

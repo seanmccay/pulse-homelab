@@ -1,0 +1,10 @@
+id: jellyfin
+name: Jellyfin
+category: media
+source: phase0
+description: Movies and TV with hardware transcoding
+vpn: false
+port: 8096
+subdomain: jellyfin
+homepage: https://jellyfin.org/
+github: https://github.com/jellyfin/jellyfin

@@ -1,0 +1,204 @@
+namespace pulse
+
+priv fn yaml_str(doc: yaml.Doc, id: yaml.NodeId, key: str) -> str {
+    let .Some(n) = doc.get(id, key) else { return "" }
+    doc.as_str(n) ?? ""
+}
+
+priv fn yaml_bool(doc: yaml.Doc, id: yaml.NodeId, key: str) -> bool {
+    truthy(yaml_str(doc, id, key))
+}
+
+priv fn yaml_u64(doc: yaml.Doc, id: yaml.NodeId, key: str) -> u64 {
+    parse_u64_or(yaml_str(doc, id, key), 0)
+}
+
+pub fn catalog_has(apps: Vec<CatalogApp>, id: str) -> bool {
+    for a in apps {
+        if a.id == id { return true }
+    }
+    false
+}
+
+priv fn spark_vpn(id: str, category: str) -> bool {
+    id == "media" || canon_category(category) == "downloads"
+}
+
+priv fn spark_to_app(m: SparkModule) -> CatalogApp {
+    CatalogApp {
+        id: m.id.clone()
+        name: m.name.clone()
+        category: canon_category(m.category)
+        source: "modules"
+        description: m.description.clone()
+        vpn: spark_vpn(m.id, m.category)
+        port: if m.port == 0 { 8080 } else { m.port }
+        subdomain: m.id.clone()
+        icon: m.id.clone()
+        image: m.image.clone()
+        images: m.all_images.clone()
+        homepage: m.homepage.clone()
+        github: m.github.clone()
+    }
+}
+
+pub fn merge_catalog(base: Vec<CatalogApp>, extra: Vec<CatalogApp>) -> Vec<CatalogApp> {
+    let out: Vec<CatalogApp> = []
+    for a in base { out.push(a.clone()) }
+    for a in extra {
+        if a.id == "files" && catalog_has(out, "filebrowser") { continue }
+        if catalog_has(out, a.id) { continue }
+        out.push(a.clone())
+    }
+    out
+}
+
+priv fn load_dir_catalog(dir: str) -> Vec<CatalogApp> needs { std.sys.Fs } {
+    let out: Vec<CatalogApp> = []
+    let entries = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        if e.kind is .Dir {
+            let man = join2(join2(dir, e.name), "manifest.yml")
+            let alt = join2(join2(dir, e.name), "manifest.yaml")
+            let path = if file_exists(man) { man } else { alt }
+            if file_exists(path) {
+                let text = read_text_opt(path)
+                try {
+                    let doc = yaml.parse(text)?
+                    if doc.root_id() is .Some(root) {
+                        let id = yaml_str(doc, root, "id")
+                        let app_id = if id.is_empty() { e.name.clone() } else { id }
+                        let icon = yaml_str(doc, root, "icon")
+                        out.push(CatalogApp {
+                            id: app_id.clone()
+                            name: yaml_str(doc, root, "name")
+                            category: canon_category(yaml_str(doc, root, "category"))
+                            source: yaml_str(doc, root, "source")
+                            description: yaml_str(doc, root, "description")
+                            vpn: yaml_bool(doc, root, "vpn")
+                            port: yaml_u64(doc, root, "port")
+                            subdomain: yaml_str(doc, root, "subdomain")
+                            icon: if icon.is_empty() { app_id.clone() } else { icon }
+                            image: yaml_str(doc, root, "image")
+                            images: []
+                            homepage: yaml_str(doc, root, "homepage")
+                            github: yaml_str(doc, root, "github")
+                        })
+                    }
+                } catch { _ => () }
+            }
+        }
+    }
+    out
+}
+
+priv fn load_modules(dir: str) -> Vec<CatalogApp> needs { std.sys.Fs } {
+    let path = join2(dir, "modules.json")
+    if !file_exists(path) { return [] }
+    let text = read_text_opt(path)
+    try {
+        let mods: Vec<SparkModule> = std.json.decode(text)?
+        let out: Vec<CatalogApp> = []
+        for m in mods { out.push(spark_to_app(m)) }
+        out
+    } catch { _ => [] }
+}
+
+pub fn load_catalog(dir: str) -> Vec<CatalogApp> needs { std.sys.Fs } {
+    merge_catalog(load_dir_catalog(dir), load_modules(dir))
+}
+
+priv fn category_aliases(category: str, app_cat: str) -> bool {
+    if category.is_empty() || category == "all" { return true }
+    canon_category(app_cat) == canon_category(category)
+}
+
+pub fn catalog_filter(apps: Vec<CatalogApp>, category: str, q: str) -> Vec<CatalogApp> {
+    let out: Vec<CatalogApp> = []
+    for a in apps {
+        let cat_ok = category_aliases(category, a.category)
+        let q_ok = q.is_empty() || contains_ci(a.name, q) || contains_ci(a.id, q) || contains_ci(a.description, q)
+        if cat_ok && q_ok { out.push(a.clone()) }
+    }
+    out
+}
+
+pub fn render_template(text: str, cfg: Config, subdomain: str, vpn: bool) -> str {
+    let vpn_s = if vpn { "true" } else { "false" }
+    let net = if vpn { "network_mode: \"service:gluetun\"" } else { "networks:\n      - pulse" }
+    let out = text.clone()
+    let out = subst(out, "BASE_DOMAIN", cfg.base_domain)
+    let out = subst(out, "SUBDOMAIN", subdomain)
+    let out = subst(out, "DATA_ROOT", cfg.data_root)
+    let out = subst(out, "MEDIA_ROOT", cfg.media_root)
+    let out = subst(out, "PUID", "1000")
+    let out = subst(out, "PGID", "1000")
+    let out = subst(out, "TZ", "America/Chicago")
+    let out = subst(out, "VPN", vpn_s)
+    subst(out, "NETWORK_BLOCK", net)
+}
+
+priv fn yaml_quote(s: str) -> str {
+    let out: str = "\""
+    out.push(s.replace("\"", "'"))
+    out.push("\"")
+    out
+}
+
+pub fn synthesize_compose(app: CatalogApp, cfg: Config, subdomain: str, vpn: bool) -> str {
+    let images: Vec<str> = []
+    if app.images.is_empty() {
+        if app.image.is_empty() { images.push("catalog/${app.id}") }
+        else { images.push(app.image.clone()) }
+    } else {
+        for img in app.images { images.push(img.clone()) }
+    }
+    let primary = images[0].clone()
+    let port = if app.port == 0 { 8080 } else { app.port }
+    let vpn_s = if vpn { "true" } else { "false" }
+    let net = if vpn { "    network_mode: \"service:gluetun\"" } else { "    networks:\n      - pulse" }
+    let out: str = "services:\n"
+    out.push("  ${app.id}:\n")
+    out.push("    image: $primary\n")
+    out.push("    container_name: ${app.id}\n")
+    out.push("    restart: unless-stopped\n")
+    out.push("$net\n")
+    out.push("    environment:\n")
+    out.push("      PUID: \"1000\"\n")
+    out.push("      PGID: \"1000\"\n")
+    out.push("      TZ: America/Chicago\n")
+    out.push("    volumes:\n")
+    out.push("      - ${cfg.data_root}/${app.id}:/config\n")
+    out.push("    labels:\n")
+    out.push("      pulse.enable: \"true\"\n")
+    out.push("      pulse.name: ${yaml_quote(app.name)}\n")
+    out.push("      pulse.category: ${yaml_quote(app.category)}\n")
+    out.push("      pulse.description: ${yaml_quote(app.description)}\n")
+    out.push("      pulse.vpn: \"$vpn_s\"\n")
+    out.push("      pulse.icon: ${yaml_quote(app.icon)}\n")
+    out.push("      pulse.url: \"https://$subdomain.${cfg.base_domain}\"\n")
+    out.push("      caddy: $subdomain.${cfg.base_domain}\n")
+    out.push("      caddy.reverse_proxy: \"{{upstreams $port}}\"\n")
+    if images.len() > 1 {
+        for i in 1..images.len() {
+            let side = "${app.id}-$i"
+            out.push("  $side:\n")
+            out.push("    image: ${images[i]}\n")
+            out.push("    container_name: $side\n")
+            out.push("    restart: unless-stopped\n")
+            out.push("$net\n")
+        }
+    }
+    if !vpn {
+        out.push("networks:\n  pulse:\n    external: true\n")
+    }
+    out
+}
+
+pub fn catalog_compose_path(dir: str, id: str) -> str {
+    join2(join2(dir, id), "compose.tmpl.yml")
+}
+
+pub fn catalog_env_path(dir: str, id: str) -> str {
+    join2(join2(dir, id), "env.tmpl")
+}

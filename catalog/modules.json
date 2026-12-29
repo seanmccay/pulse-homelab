@@ -1,0 +1,1153 @@
+[
+  {
+    "id": "adguard",
+    "name": "AdGuard Home",
+    "category": "privacy",
+    "description": "Network-wide ad & tracker blocker",
+    "image": "adguard/adguardhome:v0.107.80",
+    "all_images": [
+      "adguard/adguardhome:v0.107.80"
+    ],
+    "port": 8080,
+    "icon": "shield",
+    "homepage": "https://adguard.com/en/adguard-home/overview.html",
+    "github": "https://github.com/AdguardTeam/AdGuardHome"
+  },
+  {
+    "id": "antivirus",
+    "name": "Antivirus",
+    "category": "tools",
+    "description": "Check downloaded files for malware",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "clamav/clamav:1.5.5@sha256:12177441d1b40cef3c47b44c4090d59d4babc4c67bedd5af0fa315e603aa6dd8"
+    ],
+    "port": 8080,
+    "icon": "shield",
+    "homepage": "https://www.clamav.net/",
+    "github": "https://github.com/Cisco-Talos/clamav"
+  },
+  {
+    "id": "audiobookshelf",
+    "name": "Audiobookshelf",
+    "category": "media",
+    "description": "Listen to your audiobooks and podcasts anywhere",
+    "image": "ghcr.io/advplyr/audiobookshelf:2.39.0@sha256:2a75a62a6f03133ec03a9464f925269fb97c9ccc2d044a469641d79297cf10ed",
+    "all_images": [
+      "ghcr.io/advplyr/audiobookshelf:2.39.0@sha256:2a75a62a6f03133ec03a9464f925269fb97c9ccc2d044a469641d79297cf10ed"
+    ],
+    "port": 8080,
+    "icon": "headphones",
+    "homepage": "https://audiobookshelf.org/",
+    "github": "https://github.com/audiobookshelf/audiobookshelf"
+  },
+  {
+    "id": "authelia",
+    "name": "Authelia",
+    "category": "privacy",
+    "description": "SSO + 2FA in front of your apps",
+    "image": "authelia/authelia:4.39.28",
+    "all_images": [
+      "authelia/authelia:4.39.28"
+    ],
+    "port": 8080,
+    "icon": "lock",
+    "homepage": "https://www.authelia.com/",
+    "github": "https://github.com/authelia/authelia"
+  },
+  {
+    "id": "backup",
+    "name": "Backups",
+    "category": "system",
+    "description": "Encrypted, versioned backups to the cloud",
+    "image": "linuxserver/duplicati:2.4.1",
+    "all_images": [
+      "linuxserver/duplicati:2.4.1"
+    ],
+    "port": 8080,
+    "icon": "hard-drive",
+    "homepage": "https://duplicati.com/",
+    "github": "https://github.com/duplicati/duplicati"
+  },
+  {
+    "id": "bedrock",
+    "name": "Minecraft Bedrock Server",
+    "category": "games",
+    "description": "The Minecraft your kids play — phones, tablets, consoles",
+    "image": "itzg/minecraft-bedrock-server:2026.8.2",
+    "all_images": [
+      "itzg/minecraft-bedrock-server:2026.8.2"
+    ],
+    "port": 8080,
+    "icon": "bedrock",
+    "homepage": "https://www.minecraft.net/",
+    "github": "https://github.com/itzg/docker-minecraft-bedrock-server"
+  },
+  {
+    "id": "bentopdf",
+    "name": "BentoPDF",
+    "category": "documents",
+    "description": "Private PDF tools that work right in your browser",
+    "image": "ghcr.io/alam00000/bentopdf-simple:2.8.12@sha256:f96da8c4a347880b891d66aa2ebfa6b63f76277dafcfcdfa40c8e6b92c59ef44",
+    "all_images": [
+      "ghcr.io/alam00000/bentopdf-simple:2.8.12@sha256:f96da8c4a347880b891d66aa2ebfa6b63f76277dafcfcdfa40c8e6b92c59ef44"
+    ],
+    "port": 8080,
+    "icon": "bentopdf",
+    "homepage": "https://www.bentopdf.com/",
+    "github": "https://github.com/alam00000/bentopdf"
+  },
+  {
+    "id": "bookorbit",
+    "name": "BookOrbit",
+    "category": "media",
+    "description": "Your ebook library and reader, in the browser",
+    "image": "pgvector/pgvector:0.8.7-pg18",
+    "all_images": [
+      "pgvector/pgvector:0.8.7-pg18",
+      "ghcr.io/bookorbit/bookorbit:3.13.0@sha256:35efa51e56a50dc37df2d864da497395f3900cf8dd747ce8d8dc12e721b3d898",
+      "nginx:1.30-alpine"
+    ],
+    "port": 8080,
+    "icon": "bookorbit",
+    "homepage": "https://bookorbit.app/",
+    "github": "https://github.com/bookorbit/bookorbit"
+  },
+  {
+    "id": "bookstack",
+    "name": "BookStack",
+    "category": "productivity",
+    "description": "Self-hosted wiki & docs",
+    "image": "linuxserver/mariadb:10.11.8",
+    "all_images": [
+      "linuxserver/mariadb:10.11.8",
+      "linuxserver/bookstack:26.12.20261215@sha256:4bd21edb058599a3fe825d301c8304e4ff7fcb2c49985408da4df3a8ef90b5af"
+    ],
+    "port": 8080,
+    "icon": "book-open",
+    "homepage": "https://www.bookstackapp.com/",
+    "github": "https://github.com/BookStackApp/BookStack"
+  },
+  {
+    "id": "budget",
+    "name": "Actual Budget",
+    "category": "productivity",
+    "description": "Privacy-first personal finance",
+    "image": "actualbudget/actual-server:26.12.0@sha256:8d54b6672b0f006b24280899baa16feb84f68b4e79b14040aaaed4227ebe3316",
+    "all_images": [
+      "actualbudget/actual-server:26.12.0@sha256:8d54b6672b0f006b24280899baa16feb84f68b4e79b14040aaaed4227ebe3316"
+    ],
+    "port": 8080,
+    "icon": "dollar-sign",
+    "homepage": "https://actualbudget.org/",
+    "github": "https://github.com/actualbudget/actual"
+  },
+  {
+    "id": "changedetection",
+    "name": "Changedetection.io",
+    "category": "automation",
+    "description": "Get notified when websites change",
+    "image": "ghcr.io/dgtlmoon/changedetection.io:0.71.5@sha256:ec6510a6f983c9e472f88ab063c2b74b50d498b39ca57d0a1dd9c6051222b9be",
+    "all_images": [
+      "ghcr.io/dgtlmoon/changedetection.io:0.71.5@sha256:ec6510a6f983c9e472f88ab063c2b74b50d498b39ca57d0a1dd9c6051222b9be",
+      "dgtlmoon/sockpuppetbrowser:0.0.5@sha256:71fed9b1de8de865a8f30c61e6d8d129de183bf34f8cc545dc7ae499198ec935"
+    ],
+    "port": 8080,
+    "icon": "search",
+    "homepage": "https://changedetection.io/",
+    "github": "https://github.com/dgtlmoon/changedetection.io"
+  },
+  {
+    "id": "cloud",
+    "name": "Cloud Storage",
+    "category": "productivity",
+    "description": "Your own private Google Drive",
+    "image": "lscr.io/linuxserver/nextcloud:35.0.4@sha256:a39aa889a570cef7b3e74ea2da78d7a1925bfb88e0e128c0e264b85bd2053a75",
+    "all_images": [
+      "lscr.io/linuxserver/nextcloud:35.0.4@sha256:a39aa889a570cef7b3e74ea2da78d7a1925bfb88e0e128c0e264b85bd2053a75",
+      "mariadb:11.6",
+      "redis:7-alpine",
+      "onlyoffice/documentserver:10.0.0"
+    ],
+    "port": 8080,
+    "icon": "cloud",
+    "homepage": "https://nextcloud.com/",
+    "github": "https://github.com/nextcloud/server"
+  },
+  {
+    "id": "cloudflared",
+    "name": "Cloudflare Tunnel",
+    "category": "network",
+    "description": "Your apps on the internet — no port forwarding",
+    "image": "cloudflare/cloudflared:2026.10.7",
+    "all_images": [
+      "cloudflare/cloudflared:2026.10.7"
+    ],
+    "port": 8080,
+    "icon": "cloud",
+    "homepage": "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/",
+    "github": "https://github.com/cloudflare/cloudflared"
+  },
+  {
+    "id": "coolercontrol",
+    "name": "CoolerControl",
+    "category": "system",
+    "description": "Fan curves and thermal control for your server",
+    "image": "coolercontrol/coolercontrold:5.2.1@sha256:21dd16a6310d4eaf493d03aef8d2f7ef95f95cf5751bd2912a02c1ddbac69835",
+    "all_images": [
+      "coolercontrol/coolercontrold:5.2.1@sha256:21dd16a6310d4eaf493d03aef8d2f7ef95f95cf5751bd2912a02c1ddbac69835"
+    ],
+    "port": 8080,
+    "icon": "coolercontrol",
+    "homepage": "https://docs.coolercontrol.org/",
+    "github": ""
+  },
+  {
+    "id": "drop",
+    "name": "Drop",
+    "category": "cloud",
+    "description": "Send big files to your homelab and share them with a link",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "copyparty/min:1.20.29@sha256:249ce92bd379ccc991fbf092abfbe5dd1742dad8301e5da57b5234682ac37f03"
+    ],
+    "port": 8080,
+    "icon": "drop",
+    "homepage": "https://copyparty.eu/",
+    "github": "https://github.com/9001/copyparty"
+  },
+  {
+    "id": "ebooks",
+    "name": "Ebooks & Comics",
+    "category": "productivity",
+    "description": "Your personal library server",
+    "image": "linuxserver/calibre-web:0.6.28@sha256:39dd1ddce2d6f680abeaa5377c734fb0c13b3632778eeca4a37e94806c5d8f3a",
+    "all_images": [
+      "linuxserver/calibre-web:0.6.28@sha256:39dd1ddce2d6f680abeaa5377c734fb0c13b3632778eeca4a37e94806c5d8f3a",
+      "jvmilazz0/kavita:0.9.2@sha256:699638256eaf484bb634deb9a68dbf93b9aeb77562bfe2f90c9b57dbdfff2571"
+    ],
+    "port": 8080,
+    "icon": "book",
+    "homepage": "",
+    "github": ""
+  },
+  {
+    "id": "emby",
+    "name": "Emby",
+    "category": "media",
+    "description": "Stream your media to any device",
+    "image": "emby/embyserver:4.8.10.0",
+    "all_images": [
+      "emby/embyserver:4.8.10.0"
+    ],
+    "port": 8080,
+    "icon": "play",
+    "homepage": "https://emby.media/",
+    "github": ""
+  },
+  {
+    "id": "ersatztv",
+    "name": "ErsatzTV",
+    "category": "media",
+    "description": "Turn your library into live TV channels",
+    "image": "jasongdove/ersatztv:v26.3.0",
+    "all_images": [
+      "jasongdove/ersatztv:v26.3.0"
+    ],
+    "port": 8080,
+    "icon": "play",
+    "homepage": "https://ersatztv.org/",
+    "github": "https://github.com/ErsatzTV/legacy"
+  },
+  {
+    "id": "factorio",
+    "name": "Factorio Server",
+    "category": "games",
+    "description": "Host a Factorio world for your friends",
+    "image": "factoriotools/factorio:stable-2.0.77",
+    "all_images": [
+      "factoriotools/factorio:stable-2.0.77"
+    ],
+    "port": 8080,
+    "icon": "factory",
+    "homepage": "https://www.factorio.com/",
+    "github": "https://github.com/factoriotools/factorio-docker"
+  },
+  {
+    "id": "files",
+    "name": "File Browser",
+    "category": "tools",
+    "description": "Manage your server files from the browser",
+    "image": "gtstef/filebrowser:2.1.1-stable@sha256:a4b5a66f29307f288f38e418a0bf0ed0bd28b47f0993131339d84de07550022b",
+    "all_images": [
+      "gtstef/filebrowser:2.1.1-stable@sha256:a4b5a66f29307f288f38e418a0bf0ed0bd28b47f0993131339d84de07550022b"
+    ],
+    "port": 8080,
+    "icon": "folder",
+    "homepage": "https://filebrowserquantum.com/",
+    "github": "https://github.com/gtsteffaniak/filebrowser"
+  },
+  {
+    "id": "fileshare",
+    "name": "Network folder",
+    "category": "tools",
+    "description": "Open your homelab media folder in Windows Explorer or Mac Finder",
+    "image": "dockurr/samba:4.23.10@sha256:2a0452a12b7a244a22f18d0f233101bb8d4952b5500ae263905e3b9dad3bf2ae",
+    "all_images": [
+      "dockurr/samba:4.23.10@sha256:2a0452a12b7a244a22f18d0f233101bb8d4952b5500ae263905e3b9dad3bf2ae"
+    ],
+    "port": 8080,
+    "icon": "fileshare",
+    "homepage": "https://www.samba.org/",
+    "github": "https://github.com/samba-team/samba"
+  },
+  {
+    "id": "freshrss",
+    "name": "FreshRSS",
+    "category": "tools",
+    "description": "Follow your favorite sites in one place",
+    "image": "freshrss/freshrss:1.31.0@sha256:31b0acfcb8e11600aa6ce697ff8d9d7ea620c85d766e5e764f487b433d20d066",
+    "all_images": [
+      "freshrss/freshrss:1.31.0@sha256:31b0acfcb8e11600aa6ce697ff8d9d7ea620c85d766e5e764f487b433d20d066"
+    ],
+    "port": 8080,
+    "icon": "rss",
+    "homepage": "https://freshrss.org/",
+    "github": "https://github.com/FreshRSS/FreshRSS"
+  },
+  {
+    "id": "frigate",
+    "name": "Frigate NVR",
+    "category": "automation",
+    "description": "AI camera recording, 100% local",
+    "image": "ghcr.io/blakeblackshear/frigate:0.18.4@sha256:8fb6d291e58e6ace8bf597a88090b54a4227f01f52573f3c7aec421e3de9821b",
+    "all_images": [
+      "ghcr.io/blakeblackshear/frigate:0.18.4@sha256:8fb6d291e58e6ace8bf597a88090b54a4227f01f52573f3c7aec421e3de9821b"
+    ],
+    "port": 8080,
+    "icon": "camera",
+    "homepage": "https://frigate.video/",
+    "github": "https://github.com/blakeblackshear/frigate"
+  },
+  {
+    "id": "games",
+    "name": "Game Servers",
+    "category": "games",
+    "description": "Host Minecraft for your friends",
+    "image": "arcadiatechnology/crafty-4:4.11.2@sha256:defbbae3688bf0b448cc8cc9c6f44c5644826b3b7fe01af3cde812673b3a8866",
+    "all_images": [
+      "arcadiatechnology/crafty-4:4.11.2@sha256:defbbae3688bf0b448cc8cc9c6f44c5644826b3b7fe01af3cde812673b3a8866"
+    ],
+    "port": 8080,
+    "icon": "gamepad-2",
+    "homepage": "https://craftycontrol.com/",
+    "github": ""
+  },
+  {
+    "id": "ghost",
+    "name": "Ghost",
+    "category": "productivity",
+    "description": "A fast, modern blog or newsletter, self-hosted",
+    "image": "ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb",
+    "all_images": [
+      "ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb",
+      "mysql:8.4"
+    ],
+    "port": 8080,
+    "icon": "ghost",
+    "homepage": "https://ghost.org/",
+    "github": "https://github.com/TryGhost/Ghost"
+  },
+  {
+    "id": "gitea",
+    "name": "Gitea",
+    "category": "development",
+    "description": "Your own private Git server",
+    "image": "gitea/gitea:28.5.0@sha256:619803f3608fee9d3689e7747343f09ca341230a0c32122740802609b097fa3d",
+    "all_images": [
+      "gitea/gitea:28.5.0@sha256:619803f3608fee9d3689e7747343f09ca341230a0c32122740802609b097fa3d",
+      "postgres:16-alpine"
+    ],
+    "port": 8080,
+    "icon": "git-branch",
+    "homepage": "https://about.gitea.com/",
+    "github": "https://github.com/go-gitea/gitea"
+  },
+  {
+    "id": "gotify",
+    "name": "Gotify",
+    "category": "communication",
+    "description": "Send and receive push notifications",
+    "image": "gotify/server:3.2.0@sha256:0d136716127ca81f2ffd451b9aaf98c3e9e335e50c0c16d5a49180b5a40468eb",
+    "all_images": [
+      "gotify/server:3.2.0@sha256:0d136716127ca81f2ffd451b9aaf98c3e9e335e50c0c16d5a49180b5a40468eb"
+    ],
+    "port": 8080,
+    "icon": "bell",
+    "homepage": "https://gotify.net/",
+    "github": "https://github.com/gotify/server"
+  },
+  {
+    "id": "hearth",
+    "name": "Hearth Chat",
+    "category": "communication",
+    "description": "Your own private chat — made by Tom Spark",
+    "image": "tomsparkreal/hearth:0.5.4",
+    "all_images": [
+      "tomsparkreal/hearth:0.5.4"
+    ],
+    "port": 8080,
+    "icon": "message-circle",
+    "homepage": "https://tomsparkbox.com/hearthchat",
+    "github": ""
+  },
+  {
+    "id": "homarr",
+    "name": "Homarr",
+    "category": "system",
+    "description": "Your personal application dashboard",
+    "image": "ghcr.io/homarr-labs/homarr:v2.17.1@sha256:b0b3ce2b5c025331b78c899938eefc56e073bfe973cb387a0d44957cf60ef33a",
+    "all_images": [
+      "ghcr.io/homarr-labs/homarr:v2.17.1@sha256:b0b3ce2b5c025331b78c899938eefc56e073bfe973cb387a0d44957cf60ef33a"
+    ],
+    "port": 8080,
+    "icon": "home",
+    "homepage": "https://homarr.dev/",
+    "github": "https://github.com/homarr-labs/homarr"
+  },
+  {
+    "id": "homeassistant",
+    "name": "Home Assistant",
+    "category": "automation",
+    "description": "Smart home automation hub",
+    "image": "homeassistant/home-assistant:2026.12.3@sha256:fa89e5dd48140095bf5294949a4c8fdf5fd1bcf25bd2ef5b94638a68a140bbae",
+    "all_images": [
+      "homeassistant/home-assistant:2026.12.3@sha256:fa89e5dd48140095bf5294949a4c8fdf5fd1bcf25bd2ef5b94638a68a140bbae"
+    ],
+    "port": 8080,
+    "icon": "home",
+    "homepage": "https://www.home-assistant.io/",
+    "github": "https://github.com/home-assistant/core"
+  },
+  {
+    "id": "homebox",
+    "name": "Homebox",
+    "category": "productivity",
+    "description": "Know what you own and where it is",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "ghcr.io/sysadminsmedia/homebox:0.27.1-rootless"
+    ],
+    "port": 8080,
+    "icon": "homebox",
+    "homepage": "https://homebox.software/",
+    "github": "https://github.com/sysadminsmedia/homebox"
+  },
+  {
+    "id": "immich",
+    "name": "Immich",
+    "category": "media",
+    "description": "Your private Google Photos",
+    "image": "ghcr.io/immich-app/immich-server:v3.4.3@sha256:28d427a66d98fd2812211fb596639eab213d3450472b458601cf8de8d2e81440",
+    "all_images": [
+      "ghcr.io/immich-app/immich-server:v3.4.3@sha256:28d427a66d98fd2812211fb596639eab213d3450472b458601cf8de8d2e81440",
+      "ghcr.io/immich-app/immich-machine-learning:v3.4.3@sha256:a8a8c972335745250e80b45d4bbaa5f011c3d66f17729f4ecb0ce9147d07525d",
+      "ghcr.io/immich-app/postgres:16-vectorchord0.4.3-pgvectors0.2.1",
+      "redis:7-alpine"
+    ],
+    "port": 8080,
+    "icon": "camera",
+    "homepage": "https://immich.app/",
+    "github": "https://github.com/immich-app/immich"
+  },
+  {
+    "id": "immich-kiosk",
+    "name": "Immich Kiosk",
+    "category": "media",
+    "description": "Turn any screen into a photo frame",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "ghcr.io/damongolding/immich-kiosk:0.48.1@sha256:1ab6dde5900d73a71e5385f1d9b970d77dd3e96015d0a22ddd078b4b292122a1"
+    ],
+    "port": 8080,
+    "icon": "immich-kiosk",
+    "homepage": "https://immichkiosk.app/",
+    "github": "https://github.com/damongolding/immich-kiosk"
+  },
+  {
+    "id": "jellyfin",
+    "name": "Jellyfin",
+    "category": "media",
+    "description": "Stream your movies, shows, and music",
+    "image": "jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771",
+    "all_images": [
+      "jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771"
+    ],
+    "port": 8080,
+    "icon": "film",
+    "homepage": "https://jellyfin.org/",
+    "github": "https://github.com/jellyfin/jellyfin"
+  },
+  {
+    "id": "jellystat",
+    "name": "Jellystat",
+    "category": "media",
+    "description": "Watch stats for your Jellyfin",
+    "image": "cyfershepard/jellystat:1.1.12",
+    "all_images": [
+      "cyfershepard/jellystat:1.1.12",
+      "postgres:16-alpine"
+    ],
+    "port": 8080,
+    "icon": "bar-chart",
+    "homepage": "",
+    "github": "https://github.com/cyfershepard/jellystat"
+  },
+  {
+    "id": "kiwix",
+    "name": "Kiwix",
+    "category": "tools",
+    "description": "Share offline knowledge on your network",
+    "image": "ghcr.io/kiwix/kiwix-serve:3.8.2",
+    "all_images": [
+      "ghcr.io/kiwix/kiwix-serve:3.8.2"
+    ],
+    "port": 8080,
+    "icon": "kiwix",
+    "homepage": "https://kiwix.org/",
+    "github": "https://github.com/kiwix/kiwix-tools"
+  },
+  {
+    "id": "kometa",
+    "name": "Kometa",
+    "category": "media",
+    "description": "Automatic Plex collections, kept up to date every night",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "kometateam/kometa:v2.5.5@sha256:864cec57d099c71a26a5a5ce2784d34d9b53874c91269c3a12df3949eab96562"
+    ],
+    "port": 8080,
+    "icon": "kometa",
+    "homepage": "https://kometa.wiki/",
+    "github": "https://github.com/Kometa-Team/Kometa"
+  },
+  {
+    "id": "librespeed",
+    "name": "LibreSpeed",
+    "category": "network",
+    "description": "Test the speed between your device and your homelab",
+    "image": "lscr.io/linuxserver/librespeed:6.3.3@sha256:e553495f2bc8f2e20e7b1dd2c73367e4f885a489f685e5df7244bdc4be3496ea",
+    "all_images": [
+      "lscr.io/linuxserver/librespeed:6.3.3@sha256:e553495f2bc8f2e20e7b1dd2c73367e4f885a489f685e5df7244bdc4be3496ea"
+    ],
+    "port": 8080,
+    "icon": "librespeed",
+    "homepage": "https://librespeed.org/",
+    "github": "https://github.com/librespeed/speedtest"
+  },
+  {
+    "id": "linkding",
+    "name": "Linkding",
+    "category": "tools",
+    "description": "Save and organize your bookmarks",
+    "image": "sissbruecker/linkding:1.47.0",
+    "all_images": [
+      "sissbruecker/linkding:1.47.0"
+    ],
+    "port": 8080,
+    "icon": "bookmark",
+    "homepage": "https://github.com/sissbruecker/linkding",
+    "github": "https://github.com/sissbruecker/linkding"
+  },
+  {
+    "id": "localai",
+    "name": "Local AI",
+    "category": "tools",
+    "description": "Run LLMs on your own hardware",
+    "image": "ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d",
+    "all_images": [
+      "ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d",
+      "ghcr.io/open-webui/open-webui:v0.12.5"
+    ],
+    "port": 8080,
+    "icon": "cpu",
+    "homepage": "",
+    "github": ""
+  },
+  {
+    "id": "maintainerr",
+    "name": "Maintainerr",
+    "category": "media",
+    "description": "Clear out what everyone has finished watching",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "ghcr.io/maintainerr/maintainerr:3.32.0@sha256:5dcd5bef9d49c614bb74453df3da198afc05a38d8e2cd96b3669bc2c76a94112",
+      "nginx:1.30-alpine"
+    ],
+    "port": 8080,
+    "icon": "maintainerr",
+    "homepage": "https://maintainerr.info/",
+    "github": "https://github.com/Maintainerr/Maintainerr"
+  },
+  {
+    "id": "matrix",
+    "name": "Matrix Chat",
+    "category": "communication",
+    "description": "Your own encrypted, federated chat server",
+    "image": "matrixdotorg/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550",
+    "all_images": [
+      "matrixdotorg/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550",
+      "vectorim/element-web:v1.12.38@sha256:12705b22eedb9345ea42b882e6296730b4c335e4dc02b7831ca2abeb79a9b99f"
+    ],
+    "port": 8080,
+    "icon": "message-circle",
+    "homepage": "https://element-hq.github.io/synapse/latest/",
+    "github": "https://github.com/element-hq/synapse"
+  },
+  {
+    "id": "mealie",
+    "name": "Mealie",
+    "category": "productivity",
+    "description": "Save, organize, and plan your recipes",
+    "image": "ghcr.io/mealie-recipes/mealie:v3.33.0@sha256:43e341f29ce3929e90ba3492e6f72046793bb18833d81138b0b0149903882392",
+    "all_images": [
+      "ghcr.io/mealie-recipes/mealie:v3.33.0@sha256:43e341f29ce3929e90ba3492e6f72046793bb18833d81138b0b0149903882392"
+    ],
+    "port": 8080,
+    "icon": "book-open",
+    "homepage": "https://mealie.io/",
+    "github": "https://github.com/mealie-recipes/mealie"
+  },
+  {
+    "id": "media",
+    "name": "Media Center",
+    "category": "media",
+    "description": "Organize and play your personal media library",
+    "image": "qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027",
+    "all_images": [
+      "qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027",
+      "lscr.io/linuxserver/qbittorrent:5.3.1@sha256:1fa2f9692501f27ce51c4fffd771d63ec38f1163cb648941c324344b7c5a3915",
+      "lscr.io/linuxserver/prowlarr:3.2.1@sha256:e89b1e7cabe90c1764742170febaaf01bb8feb2e59c1bbcdb76a3db20fd33c3f",
+      "lscr.io/linuxserver/sonarr:4.0.20@sha256:673dc4609a5672bc8e46069c86ffcea283a86b48d34a6c93d8da8c24a1b87571"
+    ],
+    "port": 8080,
+    "icon": "film",
+    "homepage": "",
+    "github": ""
+  },
+  {
+    "id": "metrics",
+    "name": "Metrics & Dashboards",
+    "category": "system",
+    "description": "Beautiful graphs for everything running on your box",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c",
+      "grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7",
+      "quay.io/prometheus/node-exporter:v1.11.1@sha256:0f422f62c15f154af8d8572b23d623aebfb10cec73a5c654d18f911f3f9df241"
+    ],
+    "port": 8080,
+    "icon": "bar-chart",
+    "homepage": "",
+    "github": ""
+  },
+  {
+    "id": "monitoring",
+    "name": "Monitoring",
+    "category": "system",
+    "description": "Get alerts when something goes down",
+    "image": "louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e",
+    "all_images": [
+      "louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e"
+    ],
+    "port": 8080,
+    "icon": "activity",
+    "homepage": "https://uptime.kuma.pet/",
+    "github": "https://github.com/louislam/uptime-kuma"
+  },
+  {
+    "id": "n8n",
+    "name": "n8n",
+    "category": "automation",
+    "description": "Automate anything with visual workflows",
+    "image": "n8nio/n8n:2.47.3@sha256:6723b440354bb8e1395a1ecee12685fe03923f897bf6e4d5bb2c6c2bd2051697",
+    "all_images": [
+      "n8nio/n8n:2.47.3@sha256:6723b440354bb8e1395a1ecee12685fe03923f897bf6e4d5bb2c6c2bd2051697",
+      "postgres:16-alpine"
+    ],
+    "port": 8080,
+    "icon": "git-branch",
+    "homepage": "https://n8n.io/",
+    "github": "https://github.com/n8n-io/n8n"
+  },
+  {
+    "id": "navidrome",
+    "name": "Navidrome",
+    "category": "media",
+    "description": "Stream your music collection anywhere",
+    "image": "deluan/navidrome:0.66.0@sha256:3df0fca81d2b81d3ccff31ab654dff091f87925aaf88ff1724fc4a6baed2e04f",
+    "all_images": [
+      "deluan/navidrome:0.66.0@sha256:3df0fca81d2b81d3ccff31ab654dff091f87925aaf88ff1724fc4a6baed2e04f"
+    ],
+    "port": 8080,
+    "icon": "music",
+    "homepage": "https://www.navidrome.org/",
+    "github": "https://github.com/navidrome/navidrome"
+  },
+  {
+    "id": "opengym",
+    "name": "openGym",
+    "category": "productivity",
+    "description": "Your own workout tracker, for the whole household",
+    "image": "ghcr.io/duartesantos8/opengym-api:1.4.7@sha256:8f66d869af24b6c41cdb847f4ade24a42eae0d415389a6e2a51e9899fd2f4056",
+    "all_images": [
+      "ghcr.io/duartesantos8/opengym-api:1.4.7@sha256:8f66d869af24b6c41cdb847f4ade24a42eae0d415389a6e2a51e9899fd2f4056",
+      "ghcr.io/duartesantos8/opengym-web:1.4.7@sha256:082c6734871eed56d9f870cc6184d7bbf40e0e790cf2d151912bf0139f6ea681"
+    ],
+    "port": 8080,
+    "icon": "opengym",
+    "homepage": "https://opengym.ch/",
+    "github": "https://github.com/DuarteSantos8/openGym"
+  },
+  {
+    "id": "paperless",
+    "name": "Paperless-ngx",
+    "category": "documents",
+    "description": "Scan, organize, and search your documents",
+    "image": "ghcr.io/paperless-ngx/paperless-ngx:3.6.3@sha256:51992fd0d2b070a52c55b389025ee13d80991f05828f3c07b360e15d6a58b517",
+    "all_images": [
+      "ghcr.io/paperless-ngx/paperless-ngx:3.6.3@sha256:51992fd0d2b070a52c55b389025ee13d80991f05828f3c07b360e15d6a58b517",
+      "postgres:16-alpine",
+      "redis:7-alpine"
+    ],
+    "port": 8080,
+    "icon": "file-text",
+    "homepage": "https://docs.paperless-ngx.com/",
+    "github": "https://github.com/paperless-ngx/paperless-ngx"
+  },
+  {
+    "id": "photoprism",
+    "name": "PhotoPrism",
+    "category": "cloud",
+    "description": "AI photo library with face and object search",
+    "image": "photoprism/photoprism:261223@sha256:36c7e41be3a4acb6270e69c47613520cb3a6fd3938c118291d3c3203404bfb46",
+    "all_images": [
+      "photoprism/photoprism:261223@sha256:36c7e41be3a4acb6270e69c47613520cb3a6fd3938c118291d3c3203404bfb46"
+    ],
+    "port": 8080,
+    "icon": "image",
+    "homepage": "https://www.photoprism.app/",
+    "github": "https://github.com/photoprism/photoprism"
+  },
+  {
+    "id": "picard",
+    "name": "MusicBrainz Picard",
+    "category": "media",
+    "description": "Fix the tags and folder names of the music you already have",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "jlesage/musicbrainz-picard:v26.12.3@sha256:f3821ae370bcd06662d7d846cfd47d58ce90cd65d7d3f10090fbba386d39db89"
+    ],
+    "port": 8080,
+    "icon": "picard",
+    "homepage": "https://picard.musicbrainz.org/",
+    "github": "https://github.com/metabrainz/picard"
+  },
+  {
+    "id": "pihole",
+    "name": "Pi-hole",
+    "category": "privacy",
+    "description": "Block ads + trackers across your whole network",
+    "image": "pihole/pihole:2026.12.0@sha256:dfc42061ef48df869b8ac128ff7a5d4af021d113419ac1458995f100f870d026",
+    "all_images": [
+      "pihole/pihole:2026.12.0@sha256:dfc42061ef48df869b8ac128ff7a5d4af021d113419ac1458995f100f870d026"
+    ],
+    "port": 8080,
+    "icon": "shield",
+    "homepage": "https://pi-hole.net/",
+    "github": "https://github.com/pi-hole/pi-hole"
+  },
+  {
+    "id": "pinchflat",
+    "name": "Pinchflat",
+    "category": "media",
+    "description": "Your own YouTube library",
+    "image": "ghcr.io/kieraneglin/pinchflat:v2025.6.6",
+    "all_images": [
+      "ghcr.io/kieraneglin/pinchflat:v2025.6.6"
+    ],
+    "port": 8080,
+    "icon": "youtube",
+    "homepage": "",
+    "github": "https://github.com/kieraneglin/pinchflat"
+  },
+  {
+    "id": "plex",
+    "name": "Plex",
+    "category": "media",
+    "description": "Your media. Every device. The Plex experience.",
+    "image": "lscr.io/linuxserver/plex:1.43.6@sha256:1e9b3d440cae2c514a0d59d75171d49596f2da40acb013a1dd364155b8060574",
+    "all_images": [
+      "lscr.io/linuxserver/plex:1.43.6@sha256:1e9b3d440cae2c514a0d59d75171d49596f2da40acb013a1dd364155b8060574"
+    ],
+    "port": 8080,
+    "icon": "play",
+    "homepage": "https://www.plex.tv/",
+    "github": "https://github.com/plexinc/pms-docker"
+  },
+  {
+    "id": "searxng",
+    "name": "SearXNG",
+    "category": "privacy",
+    "description": "Search Google, Bing, DuckDuckGo without being tracked",
+    "image": "searxng/searxng:2026.10.16-8252c0bf6@sha256:3619192d55f19eaec4b01892bdf10f80c67e8592fafd14b26ca504e52229210f",
+    "all_images": [
+      "searxng/searxng:2026.10.16-8252c0bf6@sha256:3619192d55f19eaec4b01892bdf10f80c67e8592fafd14b26ca504e52229210f"
+    ],
+    "port": 8080,
+    "icon": "globe",
+    "homepage": "https://docs.searxng.org/",
+    "github": "https://github.com/searxng/searxng"
+  },
+  {
+    "id": "securo",
+    "name": "Securo",
+    "category": "productivity",
+    "description": "Track your money on your own server",
+    "image": "pgvector/pgvector:0.8.7-pg16",
+    "all_images": [
+      "pgvector/pgvector:0.8.7-pg16",
+      "redis:8.8.3-alpine",
+      "ghcr.io/securo-finance/securo-backend:0.28.0@sha256:aab0ed21019ef0f1f3da1b8557f27a9ea13dba440e828b754d17238862bfcb6a",
+      "ghcr.io/securo-finance/securo-frontend:0.28.0@sha256:526b6a7fbe5bdc3861335ad3f62f909f12a3a286a804192dfc58d337d875b443"
+    ],
+    "port": 8080,
+    "icon": "securo",
+    "homepage": "https://usesecuro.com/",
+    "github": "https://github.com/securo-finance/securo"
+  },
+  {
+    "id": "shelfarr",
+    "name": "Shelfarr",
+    "category": "media",
+    "description": "Book requests, downloads, and library delivery",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "ghcr.io/pedro-revez-silva/shelfarr:2026.12.14.1@sha256:ba29abde6743650dfc9b997a5a5a4812291bc4b1ac5ba3643d820c3244bf91d1"
+    ],
+    "port": 8080,
+    "icon": "book",
+    "homepage": "https://shelfarr.org/",
+    "github": "https://github.com/Pedro-Revez-Silva/shelfarr"
+  },
+  {
+    "id": "speedtest",
+    "name": "Speedtest Tracker",
+    "category": "tools",
+    "description": "Monitor your internet speed over time",
+    "image": "lscr.io/linuxserver/speedtest-tracker:1.15.3@sha256:7c5426f19e953185506b19199a3ffccfbece4a8412a48d8c5051e34d10080ba1",
+    "all_images": [
+      "lscr.io/linuxserver/speedtest-tracker:1.15.3@sha256:7c5426f19e953185506b19199a3ffccfbece4a8412a48d8c5051e34d10080ba1"
+    ],
+    "port": 8080,
+    "icon": "zap",
+    "homepage": "https://github.com/alexjustesen/speedtest-tracker",
+    "github": "https://github.com/alexjustesen/speedtest-tracker"
+  },
+  {
+    "id": "stablediffusion",
+    "name": "Stable Diffusion",
+    "category": "tools",
+    "description": "Generate images with AI — on your own hardware",
+    "image": "ghcr.io/ashleykleynhans/stable-diffusion-webui:latest@sha256:ceb9e7b93144a9264271f1812c84dbfdb9b9510ec4ca29918763951968c0adc4",
+    "all_images": [
+      "ghcr.io/ashleykleynhans/stable-diffusion-webui:latest@sha256:ceb9e7b93144a9264271f1812c84dbfdb9b9510ec4ca29918763951968c0adc4"
+    ],
+    "port": 8080,
+    "icon": "stablediffusion",
+    "homepage": "https://github.com/AUTOMATIC1111/stable-diffusion-webui",
+    "github": "https://github.com/AUTOMATIC1111/stable-diffusion-webui"
+  },
+  {
+    "id": "stirling-pdf",
+    "name": "Stirling PDF",
+    "category": "documents",
+    "description": "Merge, split, convert, and edit PDFs",
+    "image": "stirlingtools/stirling-pdf:3.6.2@sha256:0f41c2a866925e049394adcc1cd00347501038ee30cacddf4b3a74fb0aae9660",
+    "all_images": [
+      "stirlingtools/stirling-pdf:3.6.2@sha256:0f41c2a866925e049394adcc1cd00347501038ee30cacddf4b3a74fb0aae9660"
+    ],
+    "port": 8080,
+    "icon": "file",
+    "homepage": "https://www.stirling.com/",
+    "github": "https://github.com/Stirling-Tools/Stirling-PDF"
+  },
+  {
+    "id": "syncthing",
+    "name": "Syncthing",
+    "category": "tools",
+    "description": "Keep folders in sync across all your devices",
+    "image": "lscr.io/linuxserver/syncthing:2.2.0@sha256:5909827c8830dea5fd0b6c7fbed9139861bc9618516e12d7c8270a2c597fdb86",
+    "all_images": [
+      "lscr.io/linuxserver/syncthing:2.2.0@sha256:5909827c8830dea5fd0b6c7fbed9139861bc9618516e12d7c8270a2c597fdb86"
+    ],
+    "port": 8080,
+    "icon": "refresh-cw",
+    "homepage": "https://syncthing.net/",
+    "github": "https://github.com/syncthing/syncthing"
+  },
+  {
+    "id": "tailscale",
+    "name": "Tailscale",
+    "category": "network",
+    "description": "Zero-config mesh VPN",
+    "image": "tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4",
+    "all_images": [
+      "tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4"
+    ],
+    "port": 8080,
+    "icon": "link",
+    "homepage": "https://tailscale.com/",
+    "github": "https://github.com/tailscale/tailscale"
+  },
+  {
+    "id": "tdarr",
+    "name": "Tdarr",
+    "category": "media",
+    "description": "Automatically transcode and health-check your media",
+    "image": "ghcr.io/haveagitgat/tdarr:2.47.01",
+    "all_images": [
+      "ghcr.io/haveagitgat/tdarr:2.47.01"
+    ],
+    "port": 8080,
+    "icon": "film",
+    "homepage": "https://home.tdarr.io/",
+    "github": "https://github.com/HaveAGitGat/Tdarr"
+  },
+  {
+    "id": "terraria",
+    "name": "Terraria Server",
+    "category": "games",
+    "description": "A shared Terraria world, always on",
+    "image": "ryshe/terraria:vanilla-1.4.5.6",
+    "all_images": [
+      "ryshe/terraria:vanilla-1.4.5.6"
+    ],
+    "port": 8080,
+    "icon": "terraria",
+    "homepage": "https://terraria.org/",
+    "github": "https://github.com/ryansheehan/terraria"
+  },
+  {
+    "id": "tinymediamanager",
+    "name": "tinyMediaManager",
+    "category": "media",
+    "description": "Rename and sort the movies and shows Radarr and Sonarr can't match",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "tinymediamanager/tinymediamanager:5.3.6@sha256:0b8c559c9848cfb3f611aed1cbb9ba7569facb1e5ad7e1626eec615b728669e1",
+      "nginx:1.31.11-alpine@sha256:05bbdd396baa23e1a0d84ea5d8794b5fc2ff3f1039570159041fd859d7fec96e"
+    ],
+    "port": 8080,
+    "icon": "tinymediamanager",
+    "homepage": "https://www.tinymediamanager.org/",
+    "github": ""
+  },
+  {
+    "id": "tunarr",
+    "name": "Tunarr",
+    "category": "media",
+    "description": "Turn your library into live TV channels",
+    "image": "chrisbenincasa/tunarr:2026.12.1@sha256:d6e1db1ca5c560d30c76539acd5a39da75f40ebb5729c23fd9a53deab25af8bf",
+    "all_images": [
+      "chrisbenincasa/tunarr:2026.12.1@sha256:d6e1db1ca5c560d30c76539acd5a39da75f40ebb5729c23fd9a53deab25af8bf"
+    ],
+    "port": 8080,
+    "icon": "tv",
+    "homepage": "https://tunarr.com/",
+    "github": "https://github.com/chrisbenincasa/tunarr"
+  },
+  {
+    "id": "unmanic",
+    "name": "Unmanic",
+    "category": "media",
+    "description": "Convert your video library to the formats you choose",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "josh5/unmanic:0.4.1@sha256:36a705923193db6b8ca7abd5b57b81a7309d04aedd320ec0ef4e9ac5970be885",
+      "nginx:1.31.11-alpine@sha256:05bbdd396baa23e1a0d84ea5d8794b5fc2ff3f1039570159041fd859d7fec96e"
+    ],
+    "port": 8080,
+    "icon": "unmanic",
+    "homepage": "https://docs.unmanic.app/",
+    "github": "https://github.com/Unmanic/unmanic"
+  },
+  {
+    "id": "unpackerr",
+    "name": "Unpackerr",
+    "category": "media",
+    "description": "Auto-unpack RAR downloads so your movies and shows import",
+    "image": "golift/unpackerr:0.16.1",
+    "all_images": [
+      "golift/unpackerr:0.16.1"
+    ],
+    "port": 8080,
+    "icon": "unpackerr",
+    "homepage": "https://unpackerr.zip/",
+    "github": "https://github.com/Unpackerr/unpackerr"
+  },
+  {
+    "id": "valheim",
+    "name": "Valheim Server",
+    "category": "games",
+    "description": "Your own Viking world, always on",
+    "image": "lloesche/valheim-server:latest@sha256:20fde516ce311e6084f82f295c9eb6934af57b357c657937a04f62bdf5946149",
+    "all_images": [
+      "lloesche/valheim-server:latest@sha256:20fde516ce311e6084f82f295c9eb6934af57b357c657937a04f62bdf5946149"
+    ],
+    "port": 8080,
+    "icon": "valheim",
+    "homepage": "https://www.valheimgame.com/",
+    "github": "https://github.com/community-valheim-tools/valheim-server-docker"
+  },
+  {
+    "id": "vaultwarden",
+    "name": "Vaultwarden",
+    "category": "privacy",
+    "description": "Private password manager",
+    "image": "vaultwarden/server:1.38.0",
+    "all_images": [
+      "vaultwarden/server:1.38.0",
+      "nginx:1.30-alpine"
+    ],
+    "port": 8080,
+    "icon": "key",
+    "homepage": "https://github.com/dani-garcia/vaultwarden",
+    "github": "https://github.com/dani-garcia/vaultwarden"
+  },
+  {
+    "id": "vpn",
+    "name": "Remote Access VPN",
+    "category": "network",
+    "description": "Access your server from anywhere",
+    "image": "ghcr.io/wg-easy/wg-easy:14@sha256:5f26407fd2ede54df76d63304ef184576a6c1bb73f934a58a11abdd852fab549",
+    "all_images": [
+      "ghcr.io/wg-easy/wg-easy:14@sha256:5f26407fd2ede54df76d63304ef184576a6c1bb73f934a58a11abdd852fab549"
+    ],
+    "port": 8080,
+    "icon": "globe",
+    "homepage": "https://wg-easy.github.io/wg-easy/latest/",
+    "github": "https://github.com/wg-easy/wg-easy"
+  },
+  {
+    "id": "wallos",
+    "name": "Wallos",
+    "category": "productivity",
+    "description": "See every subscription you pay for",
+    "image": "bellamy/wallos:5.13.1@sha256:250a81b57e51c85c76c5763e262183c953226a8404752e8a469e373659fed58e",
+    "all_images": [
+      "bellamy/wallos:5.13.1@sha256:250a81b57e51c85c76c5763e262183c953226a8404752e8a469e373659fed58e"
+    ],
+    "port": 8080,
+    "icon": "wallos",
+    "homepage": "https://wallosapp.com/",
+    "github": "https://github.com/ellite/Wallos"
+  },
+  {
+    "id": "watchstate",
+    "name": "WatchState",
+    "category": "media",
+    "description": "Take your watch history from Plex to Jellyfin",
+    "image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "all_images": [
+      "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "ghcr.io/arabcoders/watchstate:v1.11.3@sha256:1ddbbcf7d064ae132abe544e7267713840a0e964d70809a9d2af12bf3118f36e"
+    ],
+    "port": 8080,
+    "icon": "watchstate",
+    "homepage": "",
+    "github": "https://github.com/arabcoders/watchstate"
+  },
+  {
+    "id": "webapp",
+    "name": "Web App",
+    "category": "development",
+    "description": "Host any static web app you build",
+    "image": "nginx:1.30-alpine",
+    "all_images": [
+      "nginx:1.30-alpine"
+    ],
+    "port": 8080,
+    "icon": "webapp",
+    "homepage": "",
+    "github": ""
+  },
+  {
+    "id": "wishlist",
+    "name": "Wishlist",
+    "category": "productivity",
+    "description": "Gift lists the whole family can share",
+    "image": "ghcr.io/cmintey/wishlist:v0.70.0@sha256:408453763d6a4aa5b7343d916490dfafa495d9eca638cfd1e3164dd6fff72f35",
+    "all_images": [
+      "ghcr.io/cmintey/wishlist:v0.70.0@sha256:408453763d6a4aa5b7343d916490dfafa495d9eca638cfd1e3164dd6fff72f35"
+    ],
+    "port": 8080,
+    "icon": "wishlist",
+    "homepage": "",
+    "github": "https://github.com/cmintey/wishlist"
+  },
+  {
+    "id": "wizarr",
+    "name": "Wizarr",
+    "category": "media",
+    "description": "Invite friends to your media server",
+    "image": "ghcr.io/wizarrrr/wizarr:v2026.12.2",
+    "all_images": [
+      "ghcr.io/wizarrrr/wizarr:v2026.12.2"
+    ],
+    "port": 8080,
+    "icon": "user-plus",
+    "homepage": "https://docs.wizarr.dev/",
+    "github": "https://github.com/wizarrrr/wizarr"
+  },
+  {
+    "id": "wordpress",
+    "name": "WordPress",
+    "category": "productivity",
+    "description": "Your own blog or website, fully self-hosted",
+    "image": "wordpress:6",
+    "all_images": [
+      "wordpress:6",
+      "mariadb:11.6"
+    ],
+    "port": 8080,
+    "icon": "wordpress",
+    "homepage": "https://wordpress.org/",
+    "github": "https://github.com/WordPress/WordPress"
+  },
+  {
+    "id": "zomboid",
+    "name": "Project Zomboid Server",
+    "category": "games",
+    "description": "Co-op zombie survival that never sleeps",
+    "image": "renegademaster/zomboid-dedicated-server:2.5.0",
+    "all_images": [
+      "renegademaster/zomboid-dedicated-server:2.5.0"
+    ],
+    "port": 8080,
+    "icon": "zomboid",
+    "homepage": "https://projectzomboid.com/",
+    "github": "https://github.com/Renegade-Master/zomboid-dedicated-server"
+  }
+]

@@ -1,0 +1,10 @@
+id: immich
+name: Immich
+category: photos
+source: phase0
+description: Self-hosted photo library
+vpn: false
+port: 2283
+subdomain: photos
+homepage: https://immich.app/
+github: https://github.com/immich-app/immich

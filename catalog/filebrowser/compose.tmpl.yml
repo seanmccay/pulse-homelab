@@ -1,0 +1,22 @@
+services:
+  filebrowser:
+    image: gtstef/filebrowser:2.1.0-stable
+    container_name: filebrowser
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+    volumes:
+      - ${DATA_ROOT}/filebrowser:/config
+      - ${MEDIA_ROOT}:/srv
+    labels:
+      pulse.enable: "true"
+      pulse.name: "FileBrowser"
+      pulse.category: "files"
+      pulse.description: "Web file manager for /mnt/media"
+      pulse.vpn: "false"
+      pulse.url: "https://${SUBDOMAIN}.${BASE_DOMAIN}"
+      caddy: ${SUBDOMAIN}.${BASE_DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 8086}}"

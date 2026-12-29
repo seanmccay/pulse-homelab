@@ -1,0 +1,1102 @@
+namespace pulse
+
+priv fn hosted_file(cfg: Config) -> str {
+    join2(cfg.apps_dir, "apps.json")
+}
+
+priv fn hosted_env_path(cfg: Config, slug: str) -> str {
+    join2(join2(cfg.apps_dir, "env"), "$slug.env")
+}
+
+priv fn hosted_build_dir(cfg: Config, slug: str, release_id: str) -> str {
+    join2(join2(join2(cfg.apps_dir, "builds"), slug), release_id)
+}
+
+priv fn chmod_600(path: str) needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command("chmod")
+        std.sys.arg(mut cmd, "600")
+        std.sys.arg(mut cmd, path)
+        std.sys.Process.run_status(cmd)?
+        ()
+    } catch { _ => () }
+}
+
+priv fn hosted_now() -> str needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command("date")
+        std.sys.arg(mut cmd, "-u")
+        std.sys.arg(mut cmd, "+%Y-%m-%dT%H:%M:%SZ")
+        let out = std.sys.Process.run_status(cmd)?
+        let stamp = out.stdout.trim()
+        if stamp.is_empty() { "2026-12-27T00:00:00Z" } else { stamp }
+    } catch { _ => "2026-12-27T00:00:00Z" }
+}
+
+priv fn hosted_token() -> str needs { std.sys.Random } {
+    try {
+        let a = std.Uuid.v4()?.text().replace("-", "")
+        let b = std.Uuid.v4()?.text().replace("-", "")
+        "$a$b"
+    } catch { _ => "pulse-deploy-token-fallback" }
+}
+
+pub fn hosted_slugify(name: str) -> str {
+    let raw = lower_ascii(name.trim())
+    let out: str = ""
+    let dash = false
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if c == '\'' { continue }
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        if ok {
+            out.push(bytes_str([c]))
+            dash = false
+        } else if !dash && !out.is_empty() {
+            out.push("-")
+            dash = true
+        }
+    }
+    if out.ends_with("-") && out.len() > 1 { out = out[0..(out.len() - 1)].clone() }
+    if out.is_empty() { "app" } else { out }
+}
+
+priv fn hosted_find(apps: Vec<HostedApp>, slug: str) -> Option<u64> {
+    for i in 0..apps.len() {
+        if apps[i].slug == slug { return .Some(i) }
+    }
+    .None
+}
+
+priv fn hosted_port_taken(apps: Vec<HostedApp>, port: u64, skip: str) -> bool {
+    for app in apps {
+        if app.slug != skip && app.host_port == port { return true }
+    }
+    false
+}
+
+priv fn hosted_next_port(apps: Vec<HostedApp>) -> u64 {
+    let port: u64 = 8501
+    while hosted_port_taken(apps, port, "") { port += 1 }
+    port
+}
+
+priv fn hosted_unique_slug(apps: Vec<HostedApp>, base: str) -> str {
+    if hosted_find(apps, base) is .None { return base.clone() }
+    let n: u64 = 2
+    while n < 1000 {
+        let cand = "$base-$n"
+        if hosted_find(apps, cand) is .None { return cand }
+        n += 1
+    }
+    "$base-x"
+}
+
+priv fn hosted_health_path(raw: str) -> str {
+    let t = raw.trim()
+    if t.is_empty() { return "/health" }
+    if t.starts_with("/") { t.clone() } else { "/$t" }
+}
+
+priv fn hosted_mode(raw: str) -> str {
+    let m = lower_ascii(raw.trim())
+    if m == "ci" { "ci" } else { "local" }
+}
+
+pub fn normalize_hosted_domain(raw: str) -> Result<str, str> {
+    let t = raw.trim()
+    let lower_t = lower_ascii(t)
+    let stripped = if lower_t.starts_with("https://") && t.len() > 8 { t[8..t.len()].clone() }
+        else if lower_t.starts_with("http://") && t.len() > 7 { t[7..t.len()].clone() }
+        else { t.clone() }
+    let cut = stripped.trim()
+    let host = if cut.ends_with("/") && cut.len() > 1 { cut[0..(cut.len() - 1)].clone() } else { cut.clone() }
+    let domain = host.trim()
+    if domain.is_empty() { return .Ok("") }
+    if domain.contains(" ") || domain.contains("/") || domain.contains(":") || domain.contains("?") || domain.contains("#") {
+        return .Err("domain contains invalid characters")
+    }
+    let lower = lower_ascii(domain)
+    if lower.starts_with(".") || lower.ends_with(".") || lower.contains("..") { return .Err("domain is not a valid hostname") }
+    for i in 0..lower.len() {
+        let c = lower.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-'
+        if !ok { return .Err("domain contains invalid characters") }
+    }
+    .Ok(lower)
+}
+
+pub fn hosted_local_https() -> bool needs { std.sys.Env } {
+    if npm_cert_id() > 0 { return true }
+    env_flag("PULSE_LOCAL_HTTPS")
+}
+
+pub fn hosted_image_namespace() -> str needs { std.sys.Env } {
+    let configured = (std.sys.Env.var("PULSE_IMAGE_NAMESPACE") ?? "").trim()
+    if !configured.is_empty() { return std.text.trim_matches(configured, "/") }
+    "ghcr.io/<owner>"
+}
+
+pub fn hosted_tailscale_domain() -> str needs { std.sys.Env } {
+    let configured = (std.sys.Env.var("PULSE_TAILSCALE_DOMAIN") ?? "").trim()
+    std.text.trim_matches(configured, ".")
+}
+
+pub fn hosted_tailscale_url_for(slug: str, domain: str) -> str {
+    let suffix = std.text.trim_matches(domain.trim(), ".")
+    if suffix.is_empty() { return "" }
+    "https://$slug.$suffix"
+}
+
+pub fn hosted_url_for(app: HostedApp, https: bool) -> str {
+    if !app.domain.trim().is_empty() {
+        let scheme = if https { "https" } else { "http" }
+        return "$scheme://${app.domain}"
+    }
+    "http://127.0.0.1:${app.host_port}"
+}
+
+pub fn hosted_url(app: HostedApp) -> str needs { std.sys.Env } {
+    if app.domain.trim().is_empty() && app.tailscale {
+        let tailscale = hosted_tailscale_url_for(app.slug, hosted_tailscale_domain())
+        if !tailscale.is_empty() { return tailscale }
+    }
+    hosted_url_for(app, hosted_local_https())
+}
+
+priv fn hosted_tailscale_url(slug: str) -> str needs { std.sys.Env } {
+    hosted_tailscale_url_for(slug, hosted_tailscale_domain())
+}
+
+priv fn hosted_webhook(origin: str, slug: str) -> str {
+    "$origin/api/apps/$slug/deploy"
+}
+
+priv fn hosted_snippet(app: HostedApp, origin: str) -> str needs { std.sys.Env } {
+    let image = if app.image.is_empty() { "${hosted_image_namespace()}/${app.slug}:latest" } else { app.image.clone() }
+    let url = hosted_webhook(origin, app.slug)
+    "curl -sS -X POST \\\n  $url \\\n  -H \"Authorization: Bearer $$PULSE_DEPLOY_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"image\":\"$image\",\"ref\":\"main\",\"commit\":\"HEAD\"}'"
+}
+
+priv fn hosted_redact_env(env: Vec<HostedEnvVar>) -> Vec<HostedEnvVar> {
+    let out: Vec<HostedEnvVar> = []
+    for row in env {
+        if row.sensitive {
+            out.push(HostedEnvVar { key: row.key.clone(), value: "", sensitive: true, value_set: !row.value.is_empty() || row.value_set })
+        } else {
+            out.push(HostedEnvVar { key: row.key.clone(), value: row.value.clone(), sensitive: false, value_set: !row.value.is_empty() })
+        }
+    }
+    out
+}
+
+priv fn hosted_public(app: HostedApp, origin: str) -> HostedAppPublic needs { std.sys.Env } {
+    HostedAppPublic {
+        slug: app.slug.clone()
+        name: app.name.clone()
+        mode: app.mode.clone()
+        source_path: app.source_path.clone()
+        image: app.image.clone()
+        container_port: app.container_port
+        host_port: app.host_port
+        health_path: app.health_path.clone()
+        data_mount: app.data_mount.clone()
+        tailscale: app.tailscale
+        domain: app.domain.clone()
+        npm_sync: app.npm_sync.clone()
+        url: hosted_url(app)
+        tailscale_url: hosted_tailscale_url(app.slug)
+        webhook_url: hosted_webhook(origin, app.slug)
+        token: app.token.clone()
+        token_masked: "••••••••"
+        ci_snippet: hosted_snippet(app, origin)
+        state: app.state.clone()
+        health: app.health.clone()
+        current_release: app.current_release.clone()
+        pending_redeploy: app.pending_redeploy
+        pending_reason: app.pending_reason.clone()
+        env: hosted_redact_env(app.env)
+        releases: hosted_releases_newest(app.releases)
+    }
+}
+
+priv fn hosted_releases_newest(releases: Vec<HostedRelease>) -> Vec<HostedRelease> {
+    let out: Vec<HostedRelease> = []
+    let i = releases.len()
+    while i > 0 {
+        i -= 1
+        out.push(releases[i].clone())
+    }
+    out
+}
+
+priv fn hosted_release_id(app: HostedApp) -> str {
+    let n = app.releases.len() + 1
+    if n < 10 { "r-00$n" } else if n < 100 { "r-0$n" } else { "r-$n" }
+}
+
+priv fn hosted_mark_current(move releases: Vec<HostedRelease>, release_id: str, rolled: bool) -> Vec<HostedRelease> {
+    let out: Vec<HostedRelease> = []
+    for rel in releases {
+        let current = rel.id == release_id
+        out.push(HostedRelease {
+            id: rel.id.clone()
+            status: rel.status.clone()
+            duration_ms: rel.duration_ms
+            current
+            rolled_back: if current { false } else if rolled && rel.current { true } else { rel.rolled_back }
+            source: rel.source.clone()
+            ref: rel.ref.clone()
+            commit: rel.commit.clone()
+            image: rel.image.clone()
+            at: rel.at.clone()
+        })
+    }
+    out
+}
+
+priv fn hosted_seed() -> Vec<HostedApp> needs { std.sys.Env } {
+    let ns = hosted_image_namespace()
+    let garden_env: Vec<HostedEnvVar> = [
+        HostedEnvVar { key: "PORT", value: "8080", sensitive: false, value_set: true },
+        HostedEnvVar { key: "GARDEN_DB_PATH", value: "/data/garden.db", sensitive: false, value_set: true },
+        HostedEnvVar { key: "GARDEN_SEED_DIR", value: "/app/seed", sensitive: false, value_set: true },
+        HostedEnvVar { key: "GARDEN_ADMIN_TOKEN", value: "garden-fixture-secret", sensitive: true, value_set: true },
+    ]
+    let garden_rels: Vec<HostedRelease> = [
+        HostedRelease { id: "r-001", status: "Ready", duration_ms: 11200, current: false, rolled_back: false, source: "local", ref: "local", commit: "", image: "pulse-app-shelbys-garden:r-001", at: "2026-12-24T18:12:04Z" },
+        HostedRelease { id: "r-002", status: "Ready", duration_ms: 9800, current: false, rolled_back: true, source: "local", ref: "local", commit: "", image: "pulse-app-shelbys-garden:r-002", at: "2026-12-25T09:41:18Z" },
+        HostedRelease { id: "r-003", status: "Ready", duration_ms: 14000, current: true, rolled_back: false, source: "local", ref: "local", commit: "", image: "pulse-app-shelbys-garden:r-003", at: "2026-12-26T21:08:44Z" },
+    ]
+    let status_env: Vec<HostedEnvVar> = [
+        HostedEnvVar { key: "PORT", value: "8080", sensitive: false, value_set: true },
+        HostedEnvVar { key: "STATUS_TOKEN", value: "status-fixture-secret", sensitive: true, value_set: true },
+    ]
+    let status_rels: Vec<HostedRelease> = [
+        HostedRelease { id: "r-001", status: "Failed", duration_ms: 4200, current: false, rolled_back: false, source: "ci", ref: "main", commit: "9ab31c0", image: "$ns/homelab-status:9ab31c0", at: "2026-12-25T14:02:11Z" },
+        HostedRelease { id: "r-002", status: "Ready", duration_ms: 6100, current: true, rolled_back: false, source: "ci", ref: "main", commit: "17d3e1e", image: "$ns/homelab-status:latest", at: "2026-12-26T19:33:50Z" },
+    ]
+    [
+        HostedApp {
+            slug: "shelbys-garden"
+            name: "Shelby's Garden"
+            mode: "local"
+            source_path: "/srv/homelab/apps/shelbys-garden"
+            image: ""
+            container_port: 8080
+            host_port: 8501
+            health_path: "/health"
+            data_mount: "/data"
+            tailscale: true
+            domain: ""
+            npm_sync: ""
+            token: "garden-fixture-deploy-token"
+            state: "Running"
+            health: "healthy"
+            current_release: "r-003"
+            pending_redeploy: false
+            pending_reason: ""
+            env: garden_env
+            releases: garden_rels
+            runtime_logs: "garden listening on :8080\nGET /health 200\nseed loaded from /app/seed\nopened /data/garden.db\nGET / 200\n"
+            build_log: "Sending build context\nStep 1/8 : FROM ubuntu:24.04\nStep 2/8 : RUN useradd -r -u 10001 garden\nStep 3/8 : WORKDIR /app\nStep 4/8 : COPY . /app\nStep 5/8 : RUN mkdir -p /data && chown garden:garden /data\nStep 6/8 : USER garden\nStep 7/8 : EXPOSE 8080\nStep 8/8 : CMD [\"./garden\"]\nSuccessfully tagged pulse-app-shelbys-garden:r-003\n"
+        },
+        HostedApp {
+            slug: "homelab-status"
+            name: "Homelab Status API"
+            mode: "ci"
+            source_path: ""
+            image: "$ns/homelab-status:latest"
+            container_port: 8080
+            host_port: 8502
+            health_path: "/health"
+            data_mount: ""
+            tailscale: false
+            domain: ""
+            npm_sync: ""
+            token: "status-fixture-deploy-token"
+            state: "Running"
+            health: "healthy"
+            current_release: "r-002"
+            pending_redeploy: false
+            pending_reason: ""
+            env: status_env
+            releases: status_rels
+            runtime_logs: "status api ready\nGET /health 200\nGET /v1/summary 200\n"
+            build_log: "pull $ns/homelab-status:latest\nDigest: sha256:17d3e1e0c0ffee\nStatus: Downloaded newer image\n"
+        },
+    ]
+}
+
+priv fn hosted_persist(store: Store) needs { std.sys.Fs, std.sys.Process } {
+    try {
+        ensure_dir(store.cfg.apps_dir)?
+        let path = hosted_file(store.cfg)
+        atomic_write_text(path, std.json.encode(HostedStoreFile { apps: store.hosted.clone() }))?
+        chmod_600(path)
+    } catch { _ => () }
+}
+
+pub fn hosted_load(cfg: Config) -> Vec<HostedApp> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    try { ensure_dir(cfg.apps_dir)? } catch { _ => () }
+    let path = hosted_file(cfg)
+    if file_exists(path) {
+        let text = read_text_opt(path)
+        if !text.trim().is_empty() {
+            try {
+                let file = std.json.decode<HostedStoreFile>(text)?
+                if !file.apps.is_empty() { return file.apps }
+            } catch { _ => () }
+        }
+    }
+    if cfg.mode == "mock" || cfg.mode == "fixture" {
+        let seeded = hosted_seed()
+        try {
+            ensure_dir(cfg.apps_dir)?
+            atomic_write_text(path, std.json.encode(HostedStoreFile { apps: seeded.clone() }))?
+            chmod_600(path)
+        } catch { _ => () }
+        return seeded
+    }
+    []
+}
+
+priv fn docker_out(args: Vec<str>) -> Result<std.sys.Output, str> needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command("docker")
+        for a in args { std.sys.arg(mut cmd, a) }
+        .Ok(std.sys.Process.run_status(cmd)?)
+    } catch { _ => .Err("docker command failed") }
+}
+
+priv fn docker_ok(args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
+    match docker_out(args) {
+        .Ok(out) => {
+            if out.status is .Code(code) && code != 0 {
+                .Err(command_error(out, "docker failed"))
+            } else {
+                .Ok(out.stdout)
+            }
+        }
+        .Err(e) => .Err(e)
+    }
+}
+
+priv fn docker_text(args: Vec<str>) -> str needs { std.sys.Process } {
+    match docker_ok(args) {
+        .Ok(text) => text.trim()
+        .Err(_) => ""
+    }
+}
+
+priv fn hosted_container_name(slug: str) -> str { "pulse-app-$slug" }
+
+priv fn hosted_volume_name(slug: str) -> str { "pulse-app-$slug-data" }
+
+priv fn hosted_image_tag(slug: str, release_id: str) -> str { "pulse-app-$slug:$release_id" }
+
+priv fn hosted_refresh_one(move app: HostedApp) -> HostedApp needs { std.sys.Process } {
+    if app.state == "Deploying" { return app }
+    let name = hosted_container_name(app.slug)
+    let status = docker_text(["inspect", "-f", "{{.State.Status}}", name.clone()])
+    if status == "running" {
+        app.state = "Running"
+        app.health = "healthy"
+    } else if status == "exited" || status == "created" || status == "dead" {
+        app.state = "Stopped"
+        app.health = "stopped"
+    } else if status.is_empty() {
+        if app.current_release.is_empty() {
+            app.state = "Stopped"
+            app.health = "stopped"
+        } else if app.state != "Failed" {
+            app.state = "Stopped"
+            app.health = "stopped"
+        }
+    } else {
+        app.state = "Failed"
+        app.health = "unhealthy"
+    }
+    app
+}
+
+priv fn health_get(url: str) -> bool needs { http.Client } {
+    try {
+        let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 1500, connect_ms: 800, headers_ms: 800, idle_ms: 800 })
+        let resp = http.Client.execute(req)?
+        resp.status == 200
+    } catch { _ => false }
+}
+
+priv fn hosted_health_ok(app: HostedApp) -> bool needs { http.Client, std.sys.Process } {
+    let path = hosted_health_path(app.health_path)
+    if health_get("http://127.0.0.1:${app.host_port}$path") { return true }
+    if health_get("http://host.docker.internal:${app.host_port}$path") { return true }
+    let name = hosted_container_name(app.slug)
+    if health_get("http://$name:${app.container_port}$path") { return true }
+    let ip = docker_text(["inspect", "-f", "{{range.NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name])
+    if !ip.is_empty() && health_get("http://$ip:${app.container_port}$path") { return true }
+    false
+}
+
+priv fn hosted_wait_health(app: HostedApp) -> bool needs { http.Client, std.sys.Process, std.sys.Clock } {
+    let i: u64 = 0
+    while i < 40 {
+        if hosted_health_ok(app) { return true }
+        std.time.sleep(std.time.millis(500))
+        i += 1
+    }
+    false
+}
+
+priv fn hosted_write_env_file(cfg: Config, app: HostedApp) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    try {
+        ensure_dir(join2(cfg.apps_dir, "env"))?
+        let path = hosted_env_path(cfg, app.slug)
+        let text: str = ""
+        for row in app.env {
+            if row.key.trim().is_empty() { continue }
+            text.push("${row.key}=${row.value}\n")
+        }
+        write_text(path, text)?
+        chmod_600(path)
+        .Ok(path)
+    } catch { _ => .Err("failed to write env file") }
+}
+
+priv fn hosted_prepare_build_dir(cfg: Config, app: HostedApp, release_id: str, source_path: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let src = source_path.trim()
+    if src.is_empty() { return .Err("source path is empty") }
+    if !file_exists(src) { return .Err("source path not found") }
+    if src.ends_with(".tar.gz") || src.ends_with(".tgz") {
+        let dest = hosted_build_dir(cfg, app.slug, release_id)
+        try {
+            ensure_dir(dest)?
+            let cmd = std.sys.command("tar")
+            std.sys.arg(mut cmd, "-xzf")
+            std.sys.arg(mut cmd, src)
+            std.sys.arg(mut cmd, "-C")
+            std.sys.arg(mut cmd, dest)
+            let out = std.sys.Process.run_status(cmd)?
+            if out.status is .Code(code) && code != 0 { return .Err(command_error(out, "failed to extract bundle")) }
+        } catch { _ => return .Err("failed to extract bundle") }
+        if file_exists(join2(dest, "Dockerfile")) { return .Ok(dest) }
+        let entries = std.sys.Fs.list(dest) ?? []
+        for e in entries {
+            if e.kind is .Dir && file_exists(join2(join2(dest, e.name), "Dockerfile")) {
+                return .Ok(join2(dest, e.name))
+            }
+        }
+        return .Err("bundle does not contain a Dockerfile")
+    }
+    if file_exists(join2(src, "Dockerfile")) { return .Ok(src.clone()) }
+    .Err("source path needs a Dockerfile or a .tar.gz bundle")
+}
+
+priv fn hosted_build_image(build_dir: str, tag: str) -> Result<(str, u64), str> needs { std.sys.Process, std.sys.Clock } {
+    let t0 = std.time.wall_ns()
+    match docker_out(["build", "-t", tag.clone(), build_dir.clone()]) {
+        .Ok(out) => {
+            let log: str = ""
+            log.push(out.stdout)
+            if !out.stderr.is_empty() {
+                if !log.is_empty() { log.push("\n") }
+                log.push(out.stderr)
+            }
+            let dt = std.time.wall_ns() - t0
+            let ms = if dt > 0 { (dt / 1_000_000).to_u64() } else { 0 }
+            if out.status is .Code(code) && code != 0 { return .Err(if log.trim().is_empty() { "docker build failed" } else { log }) }
+            .Ok((log, ms))
+        }
+        .Err(e) => .Err(e)
+    }
+}
+
+priv fn hosted_pull_image(image: str) -> Result<(str, u64), str> needs { std.sys.Process, std.sys.Clock } {
+    let t0 = std.time.wall_ns()
+    match docker_out(["pull", image.clone()]) {
+        .Ok(out) => {
+            let log: str = ""
+            log.push(out.stdout)
+            if !out.stderr.is_empty() {
+                if !log.is_empty() { log.push("\n") }
+                log.push(out.stderr)
+            }
+            let dt = std.time.wall_ns() - t0
+            let ms = if dt > 0 { (dt / 1_000_000).to_u64() } else { 0 }
+            if out.status is .Code(code) && code != 0 { return .Err(if log.trim().is_empty() { "docker pull failed" } else { log }) }
+            .Ok((log, ms))
+        }
+        .Err(e) => .Err(e)
+    }
+}
+
+priv fn hosted_tag_image(from: str, to: str) -> Result<(), str> needs { std.sys.Process } {
+    match docker_ok(["tag", from.clone(), to.clone()]) {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err(e)
+    }
+}
+
+priv fn hosted_ensure_volume(app: HostedApp) -> Result<(), str> needs { std.sys.Process } {
+    if app.data_mount.trim().is_empty() { return .Ok(()) }
+    match docker_ok(["volume", "create", hosted_volume_name(app.slug).clone()]) {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err(e)
+    }
+}
+
+priv fn hosted_chown_spec(user: str) -> str {
+    let t = user.trim()
+    if t.contains(":") { t.clone() } else { "$t:$t" }
+}
+
+priv fn hosted_prepare_volume(app: HostedApp, image: str) -> Result<(), str> needs { std.sys.Process } {
+    match hosted_ensure_volume(app) {
+        .Ok(_) => ()
+        .Err(e) => return .Err(e)
+    }
+    if app.data_mount.trim().is_empty() { return .Ok(()) }
+    let user = docker_text(["inspect", "-f", "{{.Config.User}}", image.clone()])
+    if user.is_empty() || user == "root" || user == "0" || user.starts_with("0:") { return .Ok(()) }
+    let spec = hosted_chown_spec(user)
+    match docker_ok(["run", "--rm", "--user", "0:0", "-v", "${hosted_volume_name(app.slug)}:${app.data_mount}", "--entrypoint", "chown", image.clone(), "-R", spec, app.data_mount.clone()]) {
+        .Ok(_) => .Ok(())
+        .Err(_) => .Ok(())
+    }
+}
+
+priv fn hosted_network_args() -> Vec<str> needs { std.sys.Process } {
+    let args: Vec<str> = []
+    if !docker_text(["network", "inspect", "pulse"]).is_empty() {
+        args.push("--network")
+        args.push("pulse")
+    }
+    args
+}
+
+priv fn hosted_run_container(cfg: Config, app: HostedApp, image: str, release_id: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let name = hosted_container_name(app.slug)
+    match docker_out(["rm", "-f", name.clone()]) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+    let env_path = match hosted_write_env_file(cfg, app) {
+        .Ok(path) => path
+        .Err(e) => return .Err(e)
+    }
+    match hosted_prepare_volume(app, image) {
+        .Ok(_) => ()
+        .Err(e) => return .Err(e)
+    }
+    let args: Vec<str> = ["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", "${app.host_port}:${app.container_port}", "--env-file", env_path, "--label", "pulse.app=true", "--label", "pulse.app.slug=${app.slug}", "--label", "pulse.app.release=$release_id"]
+    for extra in hosted_network_args() { args.push(extra.clone()) }
+    if !app.data_mount.trim().is_empty() {
+        args.push("-v")
+        args.push("${hosted_volume_name(app.slug)}:${app.data_mount}")
+    }
+    args.push(image.clone())
+    match docker_ok(args) {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err(e)
+    }
+}
+
+priv fn hosted_append_release(move app: HostedApp, move rel: HostedRelease) -> HostedApp {
+    let next: Vec<HostedRelease> = []
+    for old in app.releases {
+        next.push(HostedRelease {
+            id: old.id.clone()
+            status: old.status.clone()
+            duration_ms: old.duration_ms
+            current: false
+            rolled_back: old.rolled_back
+            source: old.source.clone()
+            ref: old.ref.clone()
+            commit: old.commit.clone()
+            image: old.image.clone()
+            at: old.at.clone()
+        })
+    }
+    next.push(rel)
+    app.releases = next
+    app
+}
+
+priv fn hosted_simulated_deploy(mut store: Store, slug: str, body: HostedDeployWrite) -> Result<HostedDeployReply, str> needs { std.sys.Fs, std.sys.Process } {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return .Err("app not found") }
+    let app = store.hosted[i].clone()
+    let release_id = hosted_release_id(app)
+    let source = if app.mode == "ci" { "ci" } else { "local" }
+    let refn = if body.ref.trim().is_empty() { if app.mode == "ci" { "main" } else { "local" } } else { body.ref.trim() }
+    let commit = body.commit.trim()
+    let image = if !body.image.trim().is_empty() { body.image.trim() } else if !app.image.is_empty() { app.image.clone() } else { hosted_image_tag(slug, release_id) }
+    let rel = HostedRelease {
+        id: release_id.clone()
+        status: "Ready"
+        duration_ms: 14000
+        current: true
+        rolled_back: false
+        source: source.clone()
+        ref: refn
+        commit
+        image: image.clone()
+        at: hosted_now()
+    }
+    let next = hosted_append_release(move app, move rel)
+    next.state = "Running"
+    next.health = "healthy"
+    next.current_release = release_id.clone()
+    next.pending_redeploy = false
+    next.pending_reason = ""
+    next.build_log = "simulated deploy $release_id\n$image\nSuccessfully tagged $image\n"
+    next.runtime_logs = "${next.name} listening on :${next.container_port}\nGET ${next.health_path} 200\n"
+    store.hosted[i] = next
+    hosted_persist(store)
+    note(mut store, "deploy", "deployed $slug $release_id")
+    .Ok(HostedDeployReply { ok: true, slug: slug.clone(), release_id, state: "Running", simulated: true })
+}
+
+priv fn hosted_live_deploy(mut store: Store, slug: str, body: HostedDeployWrite) -> Result<HostedDeployReply, str> needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return .Err("app not found") }
+    let app = store.hosted[i].clone()
+    app.state = "Deploying"
+    store.hosted[i] = app.clone()
+    let release_id = hosted_release_id(app)
+    let tag = hosted_image_tag(slug, release_id)
+    let log: str = ""
+    let duration: u64 = 0
+    let image_ref = tag.clone()
+    if app.mode == "ci" {
+        let image = if !body.image.trim().is_empty() { body.image.trim() } else { app.image.clone() }
+        let src = if !body.source_path.trim().is_empty() { body.source_path.trim() } else { app.source_path.clone() }
+        if !image.is_empty() {
+            match hosted_pull_image(image) {
+                .Ok(pair) => {
+                    log = pair.0
+                    duration = pair.1
+                    match hosted_tag_image(image, tag) {
+                        .Ok(_) => ()
+                        .Err(e) => {
+                            app.state = "Failed"
+                            app.health = "unhealthy"
+                            app.build_log = e.clone()
+                            store.hosted[i] = app
+                            hosted_persist(store)
+                            return .Err(e)
+                        }
+                    }
+                }
+                .Err(e) => {
+                    app.state = "Failed"
+                    app.health = "unhealthy"
+                    app.build_log = e.clone()
+                    store.hosted[i] = app
+                    hosted_persist(store)
+                    return .Err(e)
+                }
+            }
+        } else if !src.is_empty() {
+            match hosted_prepare_build_dir(store.cfg, app, release_id, src) {
+                .Ok(dir) => {
+                    match hosted_build_image(dir, tag) {
+                        .Ok(pair) => {
+                            log = pair.0
+                            duration = pair.1
+                        }
+                        .Err(e) => {
+                            app.state = "Failed"
+                            app.health = "unhealthy"
+                            app.build_log = e.clone()
+                            store.hosted[i] = app
+                            hosted_persist(store)
+                            return .Err(e)
+                        }
+                    }
+                }
+                .Err(e) => {
+                    app.state = "Failed"
+                    app.build_log = e.clone()
+                    store.hosted[i] = app
+                    hosted_persist(store)
+                    return .Err(e)
+                }
+            }
+        } else {
+            app.state = "Failed"
+            store.hosted[i] = app
+            hosted_persist(store)
+            return .Err("CI deploy needs an image or source path")
+        }
+    } else {
+        let src = if !body.source_path.trim().is_empty() { body.source_path.trim() } else { app.source_path.clone() }
+        match hosted_prepare_build_dir(store.cfg, app, release_id, src) {
+            .Ok(dir) => {
+                match hosted_build_image(dir, tag) {
+                    .Ok(pair) => {
+                        log = pair.0
+                        duration = pair.1
+                    }
+                    .Err(e) => {
+                        app.state = "Failed"
+                        app.health = "unhealthy"
+                        app.build_log = e.clone()
+                        store.hosted[i] = app
+                        hosted_persist(store)
+                        return .Err(e)
+                    }
+                }
+            }
+            .Err(e) => {
+                app.state = "Failed"
+                app.build_log = e.clone()
+                store.hosted[i] = app
+                hosted_persist(store)
+                return .Err(e)
+            }
+        }
+    }
+    match hosted_run_container(store.cfg, app, image_ref, release_id) {
+        .Ok(_) => ()
+        .Err(e) => {
+            app.state = "Failed"
+            app.health = "unhealthy"
+            app.build_log = log.clone()
+            app.build_log.push("\n$e")
+            store.hosted[i] = app
+            hosted_persist(store)
+            return .Err(e)
+        }
+    }
+    let healthy = hosted_wait_health(app)
+    let source = if app.mode == "ci" { "ci" } else { "local" }
+    let refn = if body.ref.trim().is_empty() { if app.mode == "ci" { "main" } else { "local" } } else { body.ref.trim() }
+    let rel = HostedRelease {
+        id: release_id.clone()
+        status: if healthy { "Ready" } else { "Failed" }
+        duration_ms: duration
+        current: healthy
+        rolled_back: false
+        source
+        ref: refn
+        commit: body.commit.trim()
+        image: tag.clone()
+        at: hosted_now()
+    }
+    let next = hosted_append_release(move app, move rel)
+    next.build_log = log
+    next.runtime_logs = docker_logs_cli(hosted_container_name(slug))
+    if healthy {
+        next.state = "Running"
+        next.health = "healthy"
+        next.current_release = release_id.clone()
+        next.pending_redeploy = false
+        next.pending_reason = ""
+        next.releases = hosted_mark_current(move next.releases, release_id, false)
+    } else {
+        next.state = "Failed"
+        next.health = "unhealthy"
+    }
+    store.hosted[i] = next
+    hosted_persist(store)
+    note(mut store, "deploy", "deployed $slug $release_id")
+    if healthy {
+        .Ok(HostedDeployReply { ok: true, slug: slug.clone(), release_id, state: "Running", simulated: false })
+    } else {
+        .Err("health check failed")
+    }
+}
+
+priv fn docker_logs_cli(name: str) -> str needs { std.sys.Process } {
+    match docker_out(["logs", "--tail", "200", name.clone()]) {
+        .Ok(out) => {
+            let log: str = ""
+            log.push(out.stdout)
+            if !out.stderr.is_empty() {
+                if !log.is_empty() { log.push("\n") }
+                log.push(out.stderr)
+            }
+            log.trim()
+        }
+        .Err(_) => ""
+    }
+}
+
+priv fn hosted_env_same(a: Vec<HostedEnvVar>, b: Vec<HostedEnvVar>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].key != b[i].key || a[i].value != b[i].value || a[i].sensitive != b[i].sensitive { return false }
+    }
+    true
+}
+
+pub fn Store.hosted_origin_reply(store: Store, origin: str) -> HostedAppsReply needs { std.sys.Env, std.sys.Process } {
+    let apps: Vec<HostedAppPublic> = []
+    for app in store.hosted {
+        let live = if store.cfg.mode == "live" { hosted_refresh_one(move app.clone()) } else { app.clone() }
+        apps.push(hosted_public(live, origin))
+    }
+    HostedAppsReply { apps }
+}
+
+pub fn Store.hosted_create(mut store: Store, body: HostedAppCreate, origin: str) -> Result<HostedAppPublic, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let name = body.name.trim()
+    if name.is_empty() { return .Err("name is required") }
+    let slug = hosted_unique_slug(store.hosted, hosted_slugify(name))
+    let host_port = if body.host_port == 0 { hosted_next_port(store.hosted) } else { body.host_port }
+    if hosted_port_taken(store.hosted, host_port, "") { return .Err("host port already in use") }
+    let container_port = if body.container_port == 0 { 8080 } else { body.container_port }
+    let app = HostedApp {
+        slug: slug.clone()
+        name: name.clone()
+        mode: hosted_mode(body.mode)
+        source_path: body.source_path.trim()
+        image: body.image.trim()
+        container_port
+        host_port
+        health_path: hosted_health_path(body.health_path)
+        data_mount: body.data_mount.trim()
+        tailscale: body.tailscale
+        domain: ""
+        npm_sync: ""
+        token: hosted_token()
+        state: "Stopped"
+        health: "stopped"
+        current_release: ""
+        pending_redeploy: false
+        pending_reason: ""
+        env: []
+        releases: []
+        runtime_logs: ""
+        build_log: ""
+    }
+    store.hosted.push(app.clone())
+    hosted_persist(store)
+    note(mut store, "apps", "created $slug")
+    .Ok(hosted_public(app, origin))
+}
+
+priv fn hosted_merge_env(old: Vec<HostedEnvVar>, incoming: Vec<HostedEnvVar>) -> Vec<HostedEnvVar> {
+    let out: Vec<HostedEnvVar> = []
+    for row in incoming {
+        let key = row.key.trim()
+        if key.is_empty() { continue }
+        let value = row.value.clone()
+        if row.sensitive && value.is_empty() {
+            for prev in old {
+                if prev.key == key { value = prev.value.clone() }
+            }
+        }
+        out.push(HostedEnvVar { key, value, sensitive: row.sensitive, value_set: !value.is_empty() })
+    }
+    out
+}
+
+pub fn Store.hosted_patch(mut store: Store, slug: str, body: HostedAppWrite, origin: str) -> Result<HostedAppPublic, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return .Err("app not found") }
+    let app = store.hosted[i].clone()
+    let running = app.state == "Running"
+    let changed = false
+    let env_changed = false
+    if !body.name.trim().is_empty() && body.name.trim() != app.name {
+        app.name = body.name.trim()
+        changed = true
+    }
+    if !body.mode.trim().is_empty() && hosted_mode(body.mode) != app.mode {
+        app.mode = hosted_mode(body.mode)
+        changed = true
+    }
+    if body.source_path != app.source_path {
+        app.source_path = body.source_path.trim()
+        changed = true
+    }
+    if body.image != app.image {
+        app.image = body.image.trim()
+        changed = true
+    }
+    if body.container_port > 0 && body.container_port != app.container_port {
+        app.container_port = body.container_port
+        changed = true
+    }
+    if body.host_port > 0 && body.host_port != app.host_port {
+        if hosted_port_taken(store.hosted, body.host_port, slug) { return .Err("host port already in use") }
+        app.host_port = body.host_port
+        changed = true
+    }
+    if !body.health_path.trim().is_empty() && hosted_health_path(body.health_path) != app.health_path {
+        app.health_path = hosted_health_path(body.health_path)
+        changed = true
+    }
+    if body.data_mount != app.data_mount {
+        app.data_mount = body.data_mount.trim()
+        changed = true
+    }
+    if body.tailscale != app.tailscale {
+        app.tailscale = body.tailscale
+        changed = true
+    }
+    if body.replace_env {
+        let merged = hosted_merge_env(app.env, body.env)
+        if !hosted_env_same(app.env, merged) {
+            app.env = merged
+            env_changed = true
+            changed = true
+        }
+    }
+    if changed && running {
+        app.pending_redeploy = true
+        app.pending_reason = if env_changed { "Env changed — Redeploy to apply" } else { "Settings changed — Redeploy to apply" }
+    }
+    store.hosted[i] = app.clone()
+    hosted_persist(store)
+    note(mut store, "apps", "saved $slug")
+    .Ok(hosted_public(app, origin))
+}
+
+pub fn Store.hosted_set_domain(mut store: Store, slug: str, raw: str, origin: str) -> Result<HostedAppPublic, str> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return .Err("app not found") }
+    let domain = match normalize_hosted_domain(raw) {
+        .Ok(v) => v
+        .Err(e) => return .Err(e)
+    }
+    let app = store.hosted[i].clone()
+    let old = app.domain.clone()
+    app.domain = domain.clone()
+    app.npm_sync = npm_sync_domain(app.slug, old, domain, app.container_port)
+    store.hosted[i] = app.clone()
+    hosted_persist(store)
+    note(mut store, "apps", "saved domain $slug")
+    .Ok(hosted_public(app, origin))
+}
+
+pub fn Store.hosted_delete(mut store: Store, slug: str) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process } {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return .Err("app not found") }
+    if store.cfg.mode == "live" {
+        match docker_out(["rm", "-f", hosted_container_name(slug)]) {
+            .Ok(_) => ()
+            .Err(_) => ()
+        }
+    }
+    let next: Vec<HostedApp> = []
+    for j in 0..store.hosted.len() {
+        if j != i { next.push(store.hosted[j].clone()) }
+    }
+    store.hosted = next
+    hosted_persist(store)
+    note(mut store, "apps", "deleted $slug")
+    .Ok(OkReply { ok: true })
+}
+
+pub fn Store.hosted_token_ok(store: Store, slug: str, token: str) -> bool {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return false }
+    store.hosted[i].token == token
+}
+
+pub fn Store.hosted_deploy(mut store: Store, slug: str, body: HostedDeployWrite) -> Result<HostedDeployReply, str> needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if hosted_find(store.hosted, slug) is .None { return .Err("app not found") }
+    if store.cfg.mode == "live" { hosted_live_deploy(mut store, slug, body) } else { hosted_simulated_deploy(mut store, slug, body) }
+}
+
+pub fn Store.hosted_rollback(mut store: Store, slug: str, release_id: str) -> Result<HostedDeployReply, str> needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return .Err("app not found") }
+    let app = store.hosted[i].clone()
+    let found = false
+    let image = ""
+    for rel in app.releases {
+        if rel.id == release_id {
+            found = true
+            image = if rel.image.is_empty() { hosted_image_tag(slug, release_id) } else { rel.image.clone() }
+            if rel.status != "Ready" { return .Err("release is not ready") }
+        }
+    }
+    if !found { return .Err("release not found") }
+    if store.cfg.mode == "live" {
+        match hosted_run_container(store.cfg, app, image, release_id) {
+            .Ok(_) => ()
+            .Err(e) => return .Err(e)
+        }
+        if !hosted_wait_health(app) { return .Err("health check failed") }
+        app.runtime_logs = docker_logs_cli(hosted_container_name(slug))
+    } else {
+        app.runtime_logs = "${app.name} rolled back to $release_id\nGET ${app.health_path} 200\n"
+    }
+    app.releases = hosted_mark_current(move app.releases, release_id, true)
+    app.current_release = release_id.clone()
+    app.state = "Running"
+    app.health = "healthy"
+    app.pending_redeploy = false
+    app.pending_reason = ""
+    store.hosted[i] = app
+    hosted_persist(store)
+    note(mut store, "rollback", "rolled back $slug to $release_id")
+    .Ok(HostedDeployReply { ok: true, slug: slug.clone(), release_id: release_id.clone(), state: "Running", simulated: store.cfg.mode != "live" })
+}
+
+pub fn Store.hosted_action(mut store: Store, slug: str, action: str) -> Result<ActionReply, str> needs { std.sys.Fs, std.sys.Process } {
+    if action != "start" && action != "stop" && action != "restart" { return .Err("action must be start, stop, or restart") }
+    let .Some(i) = hosted_find(store.hosted, slug) else { return .Err("app not found") }
+    let app = store.hosted[i].clone()
+    if store.cfg.mode == "live" {
+        try {
+            let out = docker_lifecycle(hosted_container_name(slug), action)?
+            if out.status is .Code(code) && code != 0 { return .Err(command_error(out, "docker $action failed")) }
+        } catch { _ => return .Err("docker $action failed") }
+        app = hosted_refresh_one(move app)
+    } else {
+        app.state = if action == "stop" { "Stopped" } else { "Running" }
+        app.health = if action == "stop" { "stopped" } else { "healthy" }
+    }
+    store.hosted[i] = app.clone()
+    hosted_persist(store)
+    note(mut store, "action", "$action $slug")
+    .Ok(ActionReply { ok: true, id: slug.clone(), action: action.clone(), state: app.state.clone(), simulated: store.cfg.mode != "live" })
+}
+
+pub fn Store.hosted_rotate(mut store: Store, slug: str, origin: str) -> Result<HostedAppPublic, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return .Err("app not found") }
+    store.hosted[i].token = hosted_token()
+    hosted_persist(store)
+    note(mut store, "apps", "rotated token $slug")
+    .Ok(hosted_public(store.hosted[i].clone(), origin))
+}
+
+pub fn Store.hosted_logs(store: Store, slug: str, kind: str) -> HostedLogsReply needs { std.sys.Process } {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return HostedLogsReply { slug: slug.clone(), kind: kind.clone(), logs: "" } }
+    let app = store.hosted[i].clone()
+    if kind == "build" {
+        return HostedLogsReply { slug: slug.clone(), kind: "build", logs: app.build_log.clone() }
+    }
+    if store.cfg.mode == "live" {
+        let live = docker_logs_cli(hosted_container_name(slug))
+        return HostedLogsReply { slug: slug.clone(), kind: "runtime", logs: if live.is_empty() { app.runtime_logs.clone() } else { live } }
+    }
+    HostedLogsReply { slug: slug.clone(), kind: "runtime", logs: app.runtime_logs.clone() }
+}
+
+pub fn hosted_launcher_rows(store: Store) -> Vec<AppRow> needs { std.sys.Env } {
+    let rows: Vec<AppRow> = []
+    for app in store.hosted {
+        let health = if app.state == "Running" { "healthy" } else if app.state == "Failed" { "unhealthy" } else if app.state == "Deploying" { "deploying" } else { "stopped" }
+        rows.push(AppRow {
+            id: app.slug.clone()
+            name: app.name.clone()
+            category: "custom-app"
+            description: if app.mode == "ci" { "CI push deploy" } else { "Local Pulse app" }
+            vpn: false
+            url: hosted_url(app)
+            route: if app.domain.trim().is_empty() { app.slug.clone() } else { app.domain.clone() }
+            health
+            stack: app.slug.clone()
+            cpu: "—"
+            mem: app.state.clone()
+            discovered: false
+            icon: if app.slug == "shelbys-garden" { "shelbys-garden" } else { "webapp" }
+            image: app.image.clone()
+        })
+    }
+    rows
+}
+
+pub fn hosted_is_pulse_app(labels: Vec<(str, str)>) -> bool {
+    truthy(label_get(labels, "pulse.app"))
+}

@@ -1,0 +1,529 @@
+namespace pulse
+
+@derive(std.Json)
+pub struct Health {
+    pub ok: bool
+    pub mode: str
+    pub readonly: bool
+    pub version: str
+}
+
+@derive(std.Json)
+pub struct AppRow {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub description: str
+    pub vpn: bool
+    pub url: str
+    pub route: str
+    pub health: str
+    pub stack: str
+    pub cpu: str
+    pub mem: str
+    pub discovered: bool
+    pub icon: str
+    pub image: str
+}
+
+@derive(std.Json)
+pub struct AppsReply {
+    pub apps: Vec<AppRow>
+    pub healthy: u64
+    pub vpn_apps: u64
+    pub catalog: u64
+}
+
+@derive(std.Json)
+pub struct OverviewReply {
+    pub apps: Vec<AppRow>
+    pub healthy: u64
+    pub unhealthy: u64
+    pub vpn_apps: u64
+    pub catalog: u64
+}
+
+@derive(std.Json)
+pub struct ContainerRow {
+    pub id: str
+    pub name: str
+    pub state: str
+    pub status: str
+    pub image: str
+    pub icon: str
+    pub ports: str
+    pub alert: str
+    pub display: str
+    pub digest: str
+    pub networks: str
+    pub project: str
+    pub service: str
+    pub via_vpn: bool
+}
+
+@derive(std.Json)
+pub struct StackRow {
+    pub id: str
+    pub name: str
+    pub state: str
+    pub vpn: bool
+    pub category: str
+    pub discovered: bool
+    pub icon: str
+    pub containers: Vec<ContainerRow>
+}
+
+@derive(std.Json)
+pub struct StacksReply {
+    pub stacks: Vec<StackRow>
+}
+
+@derive(std.Json)
+pub struct ConfigReply {
+    pub id: str
+    pub compose: str
+    pub env: str
+}
+
+@derive(std.Json)
+pub struct ConfigWrite {
+    pub compose: str
+    pub env: str
+}
+
+@derive(std.Json)
+pub struct ActionWrite {
+    pub action: str
+}
+
+@derive(std.Json)
+pub struct ActionReply {
+    pub ok: bool
+    pub id: str
+    pub action: str
+    pub state: str
+    pub simulated: bool
+}
+
+@derive(std.Json)
+pub struct CatalogApp {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub source: str
+    pub description: str
+    pub vpn: bool
+    pub port: u64
+    pub subdomain: str
+    pub icon: str
+    pub image: str
+    pub images: Vec<str>
+    pub homepage: str = ""
+    pub github: str = ""
+}
+
+@derive(std.Json)
+pub struct SparkModule {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub description: str
+    pub image: str
+    pub all_images: Vec<str>
+    pub port: u64
+    pub icon: str
+    pub homepage: str = ""
+    pub github: str = ""
+}
+
+@derive(std.Json)
+pub struct CatalogReply {
+    pub apps: Vec<CatalogApp>
+}
+
+@derive(std.Json)
+pub struct InstallWrite {
+    pub subdomain: str = ""
+    pub vpn: bool = false
+}
+
+@derive(std.Json)
+pub struct InstallBatchWrite {
+    pub ids: Vec<str> = []
+    pub vpn: bool = false
+}
+
+@derive(std.Json)
+pub struct InstallBatchItem {
+    pub id: str
+    pub ok: bool
+    pub error: str
+}
+
+@derive(std.Json)
+pub struct InstallBatchReply {
+    pub ok: bool
+    pub installed: Vec<str>
+    pub failed: Vec<InstallBatchItem>
+}
+
+@derive(std.Json)
+pub struct LogsReply {
+    pub id: str
+    pub logs: str
+}
+
+@derive(std.Json)
+pub struct DiskStat {
+    pub path: str
+    pub used: u64
+    pub total: u64
+}
+
+@derive(std.Json)
+pub struct StatsReply {
+    pub cpu_pct: u64
+    pub mem_used: u64
+    pub mem_total: u64
+    pub disks: Vec<DiskStat>
+    pub host: str
+}
+
+@derive(std.Json)
+pub struct VpnReply {
+    pub gluetun_ok: bool
+    pub public_ip: str
+    pub location: str
+    pub provider: str
+    pub kill_switch: bool
+    pub dependents: Vec<str>
+    pub tailscale: str
+    pub caddy: str
+    pub pihole: str
+    pub npm: str
+    pub detail: str
+}
+
+@derive(std.Json)
+pub struct VpnSecretsReply {
+    pub openvpn_password: str
+    pub wireguard_private_key: str
+}
+
+@derive(std.Json)
+pub struct ServiceVpnWrite {
+    pub service: str = ""
+    pub via_vpn: bool = false
+    pub confirm: bool = false
+}
+
+@derive(std.Json)
+pub struct VpnConfigReply {
+    pub provider: str
+    pub vpn_type: str
+    pub server_countries: str
+    pub server_regions: str
+    pub openvpn_user: str
+    pub openvpn_password_set: bool
+    pub wireguard_private_key_set: bool
+    pub wireguard_addresses: str
+    pub media_via_vpn: bool
+    pub simulated: bool
+}
+
+@derive(std.Json)
+pub struct VpnConfigWrite {
+    pub provider: str = ""
+    pub vpn_type: str = ""
+    pub server_countries: str = ""
+    pub server_regions: str = ""
+    pub openvpn_user: str = ""
+    pub openvpn_password: str = ""
+    pub wireguard_private_key: str = ""
+    pub wireguard_addresses: str = ""
+    pub media_via_vpn: bool = true
+    pub restart: bool = false
+}
+
+@derive(std.Json)
+pub struct VpnRestartReply {
+    pub ok: bool
+    pub simulated: bool
+    pub detail: str
+}
+
+@derive(std.Json)
+pub struct CredField {
+    pub key: str
+    pub label: str
+    pub value: str
+    pub secret: bool
+}
+
+@derive(std.Json)
+pub struct CredService {
+    pub id: str
+    pub name: str
+    pub url: str
+    pub icon: str
+    pub fields: Vec<CredField>
+}
+
+@derive(std.Json)
+pub struct CredentialsReply {
+    pub stack: str
+    pub services: Vec<CredService>
+}
+
+@derive(std.Json)
+pub struct CredentialsListReply {
+    pub stacks: Vec<CredentialsReply>
+}
+
+@derive(std.Json)
+pub struct EventReply {
+    pub kind: str
+    pub message: str
+    pub at: u64
+}
+
+@derive(std.Json)
+pub struct OkReply {
+    pub ok: bool
+}
+
+@derive(std.Json)
+pub struct HostedEnvVar {
+    pub key: str = ""
+    pub value: str = ""
+    pub sensitive: bool = false
+    pub value_set: bool = false
+}
+
+@derive(std.Json)
+pub struct HostedRelease {
+    pub id: str = ""
+    pub status: str = ""
+    pub duration_ms: u64 = 0
+    pub current: bool = false
+    pub rolled_back: bool = false
+    pub source: str = ""
+    pub ref: str = ""
+    pub commit: str = ""
+    pub image: str = ""
+    pub at: str = ""
+}
+
+@derive(std.Json)
+pub struct HostedApp {
+    pub slug: str = ""
+    pub name: str = ""
+    pub mode: str = "local"
+    pub source_path: str = ""
+    pub image: str = ""
+    pub container_port: u64 = 8080
+    pub host_port: u64 = 8501
+    pub health_path: str = "/health"
+    pub data_mount: str = ""
+    pub tailscale: bool = false
+    pub domain: str = ""
+    pub npm_sync: str = ""
+    pub token: str = ""
+    pub state: str = "Stopped"
+    pub health: str = "stopped"
+    pub current_release: str = ""
+    pub pending_redeploy: bool = false
+    pub pending_reason: str = ""
+    pub env: Vec<HostedEnvVar> = []
+    pub releases: Vec<HostedRelease> = []
+    pub runtime_logs: str = ""
+    pub build_log: str = ""
+}
+
+@derive(std.Json)
+pub struct HostedAppPublic {
+    pub slug: str = ""
+    pub name: str = ""
+    pub mode: str = "local"
+    pub source_path: str = ""
+    pub image: str = ""
+    pub container_port: u64 = 8080
+    pub host_port: u64 = 8501
+    pub health_path: str = "/health"
+    pub data_mount: str = ""
+    pub tailscale: bool = false
+    pub domain: str = ""
+    pub npm_sync: str = ""
+    pub url: str = ""
+    pub tailscale_url: str = ""
+    pub webhook_url: str = ""
+    pub token: str = ""
+    pub token_masked: str = "••••••••"
+    pub ci_snippet: str = ""
+    pub state: str = "Stopped"
+    pub health: str = "stopped"
+    pub current_release: str = ""
+    pub pending_redeploy: bool = false
+    pub pending_reason: str = ""
+    pub env: Vec<HostedEnvVar> = []
+    pub releases: Vec<HostedRelease> = []
+}
+
+@derive(std.Json)
+pub struct HostedAppsReply {
+    pub apps: Vec<HostedAppPublic> = []
+}
+
+@derive(std.Json)
+pub struct HostedStoreFile {
+    pub apps: Vec<HostedApp> = []
+}
+
+@derive(std.Json)
+pub struct HostedAppCreate {
+    pub name: str = ""
+    pub mode: str = "local"
+    pub source_path: str = ""
+    pub image: str = ""
+    pub container_port: u64 = 8080
+    pub host_port: u64 = 0
+    pub health_path: str = "/health"
+    pub data_mount: str = ""
+    pub tailscale: bool = false
+}
+
+@derive(std.Json)
+pub struct HostedAppWrite {
+    pub name: str = ""
+    pub mode: str = ""
+    pub source_path: str = ""
+    pub image: str = ""
+    pub container_port: u64 = 0
+    pub host_port: u64 = 0
+    pub health_path: str = ""
+    pub data_mount: str = ""
+    pub tailscale: bool = false
+    pub env: Vec<HostedEnvVar> = []
+    pub replace_env: bool = false
+}
+
+@derive(std.Json)
+pub struct HostedDomainWrite {
+    pub domain: str = ""
+}
+
+@derive(std.Json)
+pub struct HostedDeployWrite {
+    pub image: str = ""
+    pub ref: str = ""
+    pub commit: str = ""
+    pub source_path: str = ""
+}
+
+@derive(std.Json)
+pub struct HostedRollbackWrite {
+    pub release_id: str = ""
+}
+
+@derive(std.Json)
+pub struct HostedDeployReply {
+    pub ok: bool = false
+    pub slug: str = ""
+    pub release_id: str = ""
+    pub state: str = ""
+    pub simulated: bool = false
+}
+
+@derive(std.Json)
+pub struct HostedLogsReply {
+    pub slug: str = ""
+    pub kind: str = ""
+    pub logs: str = ""
+}
+
+pub struct Config {
+    pub mode: str
+    pub readonly: bool
+    pub stacks_dir: str
+    pub catalog_dir: str
+    pub web_dir: str
+    pub docker_sock: str
+    pub gluetun_url: str
+    pub base_domain: str
+    pub port: u16
+    pub data_root: str
+    pub media_root: str
+    pub host_root: str
+    pub vpn_env: str
+    pub core_compose: str
+    pub apps_dir: str
+}
+
+pub struct LiveContainer {
+    pub id: str
+    pub name: str
+    pub state: str
+    pub status: str
+    pub image: str
+    pub stack: str
+    pub service: str
+    pub ports: str
+    pub labels: Vec<(str, str)>
+    pub digest: str
+    pub networks: str
+    pub network_mode: str
+}
+
+pub struct MockStack {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub description: str
+    pub vpn: bool
+    pub url: str
+    pub route: str
+    pub port: u64
+    pub state: str
+    pub compose: str
+    pub env: str
+    pub logs: str
+    pub containers: Vec<ContainerRow>
+}
+
+@derive(std.Json)
+pub struct ServiceStat {
+    pub id: str = ""
+    pub ok: bool = false
+    pub summary: str = ""
+    pub playing: u64 = 0
+    pub movies: u64 = 0
+    pub series: u64 = 0
+    pub episodes: u64 = 0
+    pub queued: u64 = 0
+    pub missing: u64 = 0
+    pub indexers: u64 = 0
+    pub grabs: u64 = 0
+    pub active: u64 = 0
+    pub dl_bps: u64 = 0
+    pub up_bps: u64 = 0
+    pub dl: str = ""
+    pub up: str = ""
+}
+
+@derive(std.Json)
+pub struct ServiceStatsReply {
+    pub services: Vec<ServiceStat> = []
+}
+
+pub struct Store {
+    pub cfg: Config
+    pub mock: Vec<MockStack>
+    pub live: Vec<LiveContainer>
+    pub events: Vec<EventReply>
+    pub seq: u64
+    pub vpn_env: str
+    pub hosted: Vec<HostedApp>
+    pub service_stats: ServiceStatsReply
+    pub service_stats_ready: bool
+    pub service_stats_at_ns: u64
+}

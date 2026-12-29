@@ -1,0 +1,26 @@
+namespace pulse
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host
+        http.DnsLookup
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
+    } {
+        let opened = Store.open()
+        let port = opened.cfg.port
+        std.sys.Stdio.eprintln("Pulse ${opened.cfg.mode} readonly=${opened.cfg.readonly} on 0.0.0.0:$port")
+        let store = std.sync.Shared.new_mutex<Store>(move opened)
+        defer std.sync.Shared.release_mutex(move store)
+        provide { App.Pulse(store) } {
+            try {
+                http.serve_with(port, http.ServeOptions { addr: http.ANY_ADDR }, { _ => .Continue })?
+                0
+            } catch {
+                _ => {
+                    std.sys.Stdio.eprintln("pulse failed to serve")
+                    1
+                }
+            }
+        }
+    }
+}

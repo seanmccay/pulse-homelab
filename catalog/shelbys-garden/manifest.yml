@@ -1,0 +1,8 @@
+id: shelbys-garden
+name: Shelby's Garden
+category: custom
+source: custom
+description: Custom webapp template
+vpn: false
+port: 8080
+subdomain: garden

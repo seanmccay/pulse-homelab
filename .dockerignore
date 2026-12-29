@@ -1,0 +1,7 @@
+.blood
+.git
+ui/.blood
+pulse
+ui/pulse-ui.wasm
+web/surface.wasm
+/tmp

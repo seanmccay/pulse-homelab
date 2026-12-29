@@ -1,0 +1,122 @@
+# Live Omarchy Pulse stack with custom Apps hosting.
+# Pulse mounts the Docker socket plus writable app state and source trees.
+networks:
+  pulse:
+    name: pulse
+
+services:
+  caddy:
+    image: lucaslorentz/caddy-docker-proxy:2.9.1
+    container_name: caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      CADDY_INGRESS_NETWORKS: pulse
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /srv/homelab/data/caddy:/data
+    networks:
+      - pulse
+    labels:
+      pulse.enable: "true"
+      pulse.name: "Caddy"
+      pulse.category: "network"
+      pulse.description: "caddy-docker-proxy reverse proxy"
+
+  gluetun:
+    image: qmcgaw/gluetun:v3.41.3
+    container_name: gluetun
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_SERVICE_PROVIDER: expressvpn
+      VPN_TYPE: openvpn
+      SERVER_COUNTRIES: USA
+      OPENVPN_USER: ${OPENVPN_USER}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD}
+      TZ: America/Chicago
+    ports:
+      - "8089:8089"
+      - "8186:8186"
+      - "8989:8989"
+      - "7878:7878"
+      - "8181:8181"
+    volumes:
+      - /srv/homelab/data/gluetun:/gluetun
+    networks:
+      - pulse
+    labels:
+      pulse.enable: "true"
+      pulse.name: "Gluetun"
+      pulse.category: "network"
+      pulse.description: "ExpressVPN kill-switch"
+      pulse.vpn: "true"
+
+  pulse:
+    build: .
+    container_name: pulse
+    restart: unless-stopped
+    depends_on:
+      - caddy
+      - gluetun
+    ports:
+      - "8445:8080"
+    environment:
+      PULSE_MODE: live
+      PULSE_PORT: "8080"
+      PULSE_STACKS_DIR: /srv/homelab/stacks
+      PULSE_CATALOG_DIR: /catalog
+      PULSE_WEB_DIR: /web
+      PULSE_DATA_ROOT: /srv/homelab/data
+      PULSE_APPS_DIR: /data/apps
+      MEDIA_ROOT: /mnt/media
+      BASE_DOMAIN: ${BASE_DOMAIN:-lab.arpa}
+      GLUETUN_CONTROL_URL: http://gluetun:8000
+      PULSE_HOST_NAME: ${PULSE_HOST_NAME:-}
+      PULSE_TAILSCALE_DOMAIN: ${PULSE_TAILSCALE_DOMAIN:-}
+      PULSE_IMAGE_NAMESPACE: ${PULSE_IMAGE_NAMESPACE:-}
+      PULSE_NPM_URL: ${PULSE_NPM_URL:-}
+      PULSE_NPM_EMAIL: ${PULSE_NPM_EMAIL:-}
+      PULSE_NPM_PASSWORD: ${PULSE_NPM_PASSWORD:-}
+      PULSE_NPM_CERT_ID: ${PULSE_NPM_CERT_ID:-}
+      PULSE_LOCAL_HTTPS: ${PULSE_LOCAL_HTTPS:-}
+      PULSE_JELLYFIN_URL: ${PULSE_JELLYFIN_URL:-}
+      PULSE_JELLYFIN_API_KEY: ${PULSE_JELLYFIN_API_KEY:-}
+      PULSE_SONARR_URL: ${PULSE_SONARR_URL:-}
+      PULSE_SONARR_API_KEY: ${PULSE_SONARR_API_KEY:-}
+      PULSE_RADARR_URL: ${PULSE_RADARR_URL:-}
+      PULSE_RADARR_API_KEY: ${PULSE_RADARR_API_KEY:-}
+      PULSE_PROWLARR_URL: ${PULSE_PROWLARR_URL:-}
+      PULSE_PROWLARR_API_KEY: ${PULSE_PROWLARR_API_KEY:-}
+      PULSE_QBITTORRENT_URL: ${PULSE_QBITTORRENT_URL:-}
+      PULSE_QBITTORRENT_USERNAME: ${PULSE_QBITTORRENT_USERNAME:-}
+      PULSE_QBITTORRENT_PASSWORD: ${PULSE_QBITTORRENT_PASSWORD:-}
+      PULSE_PORTAINER_PASSWORD_FILE: ${PULSE_PORTAINER_PASSWORD_FILE:-/host/portainer-admin-password}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/homelab/stacks:/srv/homelab/stacks
+      - /srv/homelab/.env:/srv/homelab/.env
+      - /mnt/homelab/.env:/mnt/homelab/.env
+      - /srv/homelab/data/apps:/data/apps
+      - /srv/homelab/apps:/srv/homelab/apps
+      - /tmp/pulse-apps:/tmp/pulse-apps
+      - /workspace:/workspace:ro
+      - ./catalog:/catalog:ro
+      - /etc/hostname:/host/etc/hostname:ro
+      - /mnt/homelab/appdata/config/core/portainer-admin-password:/host/portainer-admin-password:ro
+    networks:
+      - pulse
+    labels:
+      pulse.enable: "true"
+      pulse.name: "Pulse"
+      pulse.category: "ops"
+      pulse.description: "Homelab control plane"
+      caddy: pulse.${BASE_DOMAIN:-lab.arpa}
+      caddy.reverse_proxy: "{{upstreams 8080}}"

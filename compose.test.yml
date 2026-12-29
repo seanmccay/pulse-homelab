@@ -1,0 +1,29 @@
+# Safe side-by-side test stack for a live host.
+# Pulse listens on 8445. The dashboard on :8443 and Jellyfin :8096 stay untouched.
+# The Docker socket is mounted read-only and PULSE_READONLY blocks mutating API calls.
+services:
+  pulse:
+    build: .
+    container_name: pulse-test
+    restart: unless-stopped
+    ports:
+      - "8445:8080"
+    environment:
+      PULSE_MODE: live
+      PULSE_READONLY: "true"
+      PULSE_PORT: "8080"
+      PULSE_STACKS_DIR: /stacks
+      PULSE_CATALOG_DIR: /catalog
+      PULSE_WEB_DIR: /web
+      PULSE_DATA_ROOT: /srv/homelab/data
+      MEDIA_ROOT: /mnt/media
+      PULSE_HOST_ROOT: /host
+      BASE_DOMAIN: lab.arpa
+      GLUETUN_CONTROL_URL: http://gluetun:8000
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /:/host:ro
+      - /etc/hostname:/host/etc/hostname:ro
+      - /mnt/media:/mnt/media:ro
+      - ./stacks:/stacks
+      - ./catalog:/catalog:ro

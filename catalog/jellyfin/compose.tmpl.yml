@@ -1,0 +1,24 @@
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:12.4
+    container_name: jellyfin
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+    volumes:
+      - ${DATA_ROOT}/jellyfin:/config
+      - ${MEDIA_ROOT}:/media
+    devices:
+      - /dev/dri:/dev/dri
+    labels:
+      pulse.enable: "true"
+      pulse.name: "Jellyfin"
+      pulse.category: "media"
+      pulse.description: "Movies and TV with hardware transcoding"
+      pulse.vpn: "false"
+      pulse.url: "https://${SUBDOMAIN}.${BASE_DOMAIN}"
+      caddy: ${SUBDOMAIN}.${BASE_DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 8096}}"

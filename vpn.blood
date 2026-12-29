@@ -1,0 +1,106 @@
+namespace pulse
+
+priv fn http_get_text(url: str) -> str needs { http.Client } {
+    try {
+        let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 2500, connect_ms: 1500, headers_ms: 1500, idle_ms: 1500 })
+        http.Client.execute(req)?.text()?
+    } catch { _ => "" }
+}
+
+pub fn looks_like_json_payload(text: str) -> bool {
+    let t = text.trim()
+    t.starts_with("{") || t.starts_with("[")
+}
+
+priv fn json_str_cursor(c: std.json.Cursor, key: str) -> str {
+    try {
+        if c.get_field(key)? is .Some(f) { f.as_str()? } else { "" }
+    } catch { _ => "" }
+}
+
+priv fn join_location(city: str, area: str, country: str) -> str {
+    let out = ""
+    if !city.is_empty() { out = city.clone() }
+    if !area.is_empty() && area != city {
+        if out.is_empty() { out = area.clone() } else { out = "$out, $area" }
+    }
+    if !country.is_empty() && country != area && country != city {
+        if out.is_empty() { out = country.clone() } else { out = "$out, $country" }
+    }
+    out
+}
+
+pub fn parse_gluetun_public_ip(ip_body: str) -> str {
+    let cur = json_cursor(ip_body)
+    let ip = json_str_cursor(cur, "public_ip")
+    if ip.is_empty() { ip = json_str_cursor(cur, "ip") }
+    if ip.is_empty() && !looks_like_json_payload(ip_body) { ip = ip_body.trim() }
+    if looks_like_json_payload(ip) { return "" }
+    ip
+}
+
+pub fn parse_gluetun_location(ip_body: str) -> str {
+    let cur = json_cursor(ip_body)
+    join_location(json_str_cursor(cur, "city"), json_str_cursor(cur, "region"), json_str_cursor(cur, "country"))
+}
+
+pub fn parse_gluetun_detail(status_body: str, ok: bool) -> str {
+    let raw = status_body.trim()
+    if raw.is_empty() { return "Gluetun control URL unreachable" }
+    let cur = json_cursor(raw)
+    let status = json_str_cursor(cur, "status")
+    if !status.is_empty() {
+        if contains_ci(status, "running") || contains_ci(status, "connected") {
+            if ok { return "" }
+            return "Running"
+        }
+        return "Tunnel $status"
+    }
+    if looks_like_json_payload(raw) {
+        if contains_ci(raw, "running") || contains_ci(raw, "connected") {
+            if ok { return "" }
+            return "Running"
+        }
+        if ok { return "" }
+        return "Tunnel status unavailable"
+    }
+    if contains_ci(raw, "running") || contains_ci(raw, "connected") || raw == "Tunnel connected" {
+        if ok { return "" }
+        return "Running"
+    }
+    raw
+}
+
+pub fn vpn_status(cfg: Config, dependents: Vec<str>) -> VpnReply needs { http.Client } {
+    if cfg.mode == "mock" || cfg.mode == "fixture" {
+        return VpnReply {
+            gluetun_ok: true
+            public_ip: "203.0.113.42"
+            location: "USA"
+            provider: "expressvpn"
+            kill_switch: true
+            dependents: dependents.clone()
+            tailscale: ""
+            caddy: ""
+            pihole: ""
+            npm: ""
+            detail: "Tunnel connected"
+        }
+    }
+    let status_body = http_get_text("${cfg.gluetun_url}/v1/vpn/status")
+    let ip_body = http_get_text("${cfg.gluetun_url}/v1/publicip/ip")
+    let mut_ok = contains_ci(status_body, "running") || contains_ci(status_body, "connected")
+    VpnReply {
+        gluetun_ok: mut_ok
+        public_ip: parse_gluetun_public_ip(ip_body)
+        location: parse_gluetun_location(ip_body)
+        provider: "expressvpn"
+        kill_switch: true
+        dependents: dependents.clone()
+        tailscale: ""
+        caddy: ""
+        pihole: ""
+        npm: ""
+        detail: parse_gluetun_detail(status_body, mut_ok)
+    }
+}

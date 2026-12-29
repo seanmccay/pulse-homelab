@@ -1,0 +1,22 @@
+services:
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:5.3.1
+    container_name: qbittorrent
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+    volumes:
+      - ${DATA_ROOT}/qbittorrent:/config
+      - ${MEDIA_ROOT}:/media
+    labels:
+      pulse.enable: "true"
+      pulse.name: "qBittorrent"
+      pulse.category: "download"
+      pulse.description: "Torrent client behind Gluetun"
+      pulse.vpn: "true"
+      pulse.url: "https://${SUBDOMAIN}.${BASE_DOMAIN}"
+      caddy: ${SUBDOMAIN}.${BASE_DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 8089}}"

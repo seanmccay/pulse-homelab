@@ -1,0 +1,17 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/pulse
+/ui/pulse-ui.wasm
+/ui/.blood/
+/web/surface.wasm
+
+/dist/
+/.pulse-data/
+/qa-out/
+stacks/.archive/

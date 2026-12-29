@@ -1,0 +1,275 @@
+namespace pulse
+
+priv fn last_index(s: str, ch: u8) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let i = s.len()
+    while i > 0 {
+        i -= 1
+        if s.byte(i) == ch { return .Some(i) }
+    }
+    .None
+}
+
+priv fn drop_prefix(s: str, prefix: str) -> str {
+    if s.starts_with(prefix) && s.len() > prefix.len() { s[prefix.len()..s.len()].clone() } else { s.clone() }
+}
+
+priv fn drop_suffix(s: str, suffix: str) -> str {
+    if s.ends_with(suffix) && s.len() > suffix.len() { s[0..(s.len() - suffix.len())].clone() } else { s.clone() }
+}
+
+pub fn canon_token(raw: str) -> str {
+    let trimmed = raw.trim()
+    let bare = if trimmed.starts_with("/") && trimmed.len() > 1 { trimmed[1..trimmed.len()].clone() } else { trimmed.clone() }
+    lower_ascii(bare).replace("_", "-")
+}
+
+pub fn alias_app(token: str) -> str {
+    if token == "jellyseerr" || token == "overseerr" || token == "seerr" { return "seerr" }
+    if token == "nginx-proxy-manager" || token == "nginxproxymanager" || token == "npm" { return "npm" }
+    if token == "file-browser" || token == "files" || token == "filebrowser" { return "filebrowser" }
+    if token == "portainer-ce" || token == "portainer" { return "portainer" }
+    if token == "sparkbox" || token == "dashboard" || token == "sb-dashboard" { return "dashboard" }
+    if token == "pulse" || token == "pulse-test" || token == "pulse-ui" { return "pulse" }
+    if token.starts_with("immich") { return "immich" }
+    token.clone()
+}
+
+pub fn strip_app_affixes(raw: str) -> str {
+    let s = canon_token(raw)
+    if s == "pulse" || s == "pulse-test" || s == "pulse-ui" { return "pulse" }
+    let t = drop_prefix(s, "sb-")
+    t = drop_prefix(t, "sparkbox-")
+    if t != "pulse" && t != "pulse-test" { t = drop_prefix(t, "pulse-") }
+    t = drop_suffix(t, "-1")
+    t = drop_suffix(t, "-server")
+    t = drop_suffix(t, "-app")
+    t = drop_suffix(t, "-web")
+    t = drop_suffix(t, "-machine-learning")
+    t = drop_suffix(t, "-ml")
+    if t.contains("postgres") { return "postgresql" }
+    if t.contains("redis") { return "redis" }
+    alias_app(t)
+}
+
+pub fn image_repo_name(image: str) -> str {
+    let s = image.trim()
+    if s.is_empty() { return "" }
+    if s.starts_with("sha256:") { return "" }
+    let digest_at = s.find("@sha256:") ?? (s.find("@") ?? s.len())
+    let head = if digest_at < s.len() { s[0..digest_at].clone() } else { s.clone() }
+    if head.starts_with("sha256:") { return "" }
+    let slash = last_index(head, '/')
+    let colon = last_index(head, ':')
+    let cut = head.len()
+    if colon is .Some(c) {
+        let after_slash = if slash is .Some(sl) { c > sl } else { true }
+        if after_slash { cut = c }
+    }
+    let named = if cut < head.len() { head[0..cut].clone() } else { head.clone() }
+    let last = last_index(named, '/')
+    let repo = if last is .Some(i) { named[(i + 1)..named.len()].clone() } else { named.clone() }
+    canon_token(repo)
+}
+
+pub fn known_app_icon(id: str) -> bool {
+    id == "jellyfin" || id == "seerr" || id == "immich" || id == "filebrowser" || id == "qbittorrent" || id == "sabnzbd" || id == "sonarr" || id == "radarr" || id == "prowlarr" || id == "pihole" || id == "gluetun" || id == "deunhealth" || id == "byparr" || id == "portainer" || id == "homepage" || id == "npm" || id == "dashboard" || id == "pulse" || id == "shelbys-garden" || id == "plex" || id == "adguard" || id == "vaultwarden" || id == "homeassistant" || id == "n8n" || id == "caddy" || id == "tailscale" || id == "postgresql" || id == "redis" || id == "docker" || id == "flaresolverr"
+}
+
+priv fn pick_known(token: str) -> str {
+    let id = strip_app_affixes(token)
+    if known_app_icon(id) { id } else { "" }
+}
+
+pub fn resolve_app_icon(name: str, service: str, image: str) -> str {
+    let from_name = pick_known(name)
+    if !from_name.is_empty() { return from_name }
+    let from_service = pick_known(service)
+    if !from_service.is_empty() { return from_service }
+    let from_image = pick_known(image_repo_name(image))
+    if !from_image.is_empty() { return from_image }
+    let stripped = strip_app_affixes(name)
+    if !stripped.is_empty() { return stripped }
+    let svc = strip_app_affixes(service)
+    if !svc.is_empty() { return svc }
+    strip_app_affixes(image_repo_name(image))
+}
+
+pub fn pretty_app_name(icon: str) -> str {
+    if icon == "jellyfin" { return "Jellyfin" }
+    if icon == "seerr" { return "Seerr" }
+    if icon == "immich" { return "Immich" }
+    if icon == "filebrowser" { return "FileBrowser" }
+    if icon == "qbittorrent" { return "qBittorrent" }
+    if icon == "sabnzbd" { return "SABnzbd" }
+    if icon == "sonarr" { return "Sonarr" }
+    if icon == "radarr" { return "Radarr" }
+    if icon == "prowlarr" { return "Prowlarr" }
+    if icon == "pihole" { return "Pi-hole" }
+    if icon == "gluetun" { return "Gluetun" }
+    if icon == "deunhealth" { return "Deunhealth" }
+    if icon == "byparr" { return "Byparr" }
+    if icon == "portainer" { return "Portainer" }
+    if icon == "homepage" { return "Homepage" }
+    if icon == "npm" { return "Nginx Proxy Manager" }
+    if icon == "dashboard" { return "Dashboard" }
+    if icon == "pulse" { return "Pulse" }
+    if icon == "shelbys-garden" { return "Shelby's Garden" }
+    if icon == "postgresql" { return "PostgreSQL" }
+    if icon == "redis" { return "Redis" }
+    if icon.is_empty() { return "Container" }
+    icon.clone()
+}
+
+priv fn sidecar_label(raw: str) -> str {
+    let t = canon_token(raw)
+    if t.contains("machine-learning") || t.ends_with("-ml") { return "ML" }
+    if t.contains("postgres") || t.ends_with("-db") { return "Postgres" }
+    if t.contains("redis") { return "Redis" }
+    let repo = image_repo_name(raw)
+    if repo != t {
+        if repo.contains("postgres") { return "Postgres" }
+        if repo.contains("redis") { return "Redis" }
+        if repo.contains("machine-learning") { return "ML" }
+    }
+    ""
+}
+
+pub fn display_app_name(label: str, container: str, service: str, image: str) -> str {
+    if !label.is_empty() && label != container { return label.clone() }
+    let icon = resolve_app_icon(container, service, image)
+    let pretty = pretty_app_name(icon)
+    let side = sidecar_label(container)
+    let side2 = if side.is_empty() { sidecar_label(service) } else { side.clone() }
+    let side3 = if side2.is_empty() { sidecar_label(image) } else { side2.clone() }
+    let host = canon_token(container)
+    let svc = canon_token(service)
+    if !side3.is_empty() && (host.contains("immich") || svc.contains("immich")) {
+        return "Immich $side3"
+    }
+    pretty
+}
+
+pub fn looks_like_image_ref(text: str) -> bool {
+    let s = lower_ascii(text)
+    if s.contains("sha256:") { return true }
+    if s.starts_with("sha256:") { return true }
+    s.contains("/") && (s.contains(":") || s.contains("@"))
+}
+
+pub fn looks_like_uptime(text: str) -> bool {
+    let s = text.trim()
+    s.starts_with("Up ") || s.starts_with("Restarting") || s.starts_with("Exited") || s.starts_with("Created") || s == "Running"
+}
+
+pub fn builtin_app_blurb(icon: str, display: str) -> str {
+    if display == "Immich ML" { return "Immich machine learning sidecar" }
+    if display == "Immich Postgres" { return "Immich database sidecar" }
+    if display == "Immich Redis" { return "Immich cache sidecar" }
+    if icon == "pulse" { return "Homelab control plane and container dashboard" }
+    if icon == "dashboard" { return "Homelab dashboard" }
+    if icon == "jellyfin" { return "Movies and TV with hardware transcoding" }
+    if icon == "seerr" { return "Request manager for the media stack" }
+    if icon == "gluetun" { return "VPN gateway and kill switch" }
+    if icon == "deunhealth" { return "Restarts unhealthy VPN dependents" }
+    if icon == "qbittorrent" { return "Torrent client behind Gluetun" }
+    if icon == "sabnzbd" { return "Usenet client behind Gluetun" }
+    if icon == "sonarr" { return "TV library manager behind Gluetun" }
+    if icon == "radarr" { return "Movie library manager behind Gluetun" }
+    if icon == "prowlarr" { return "Indexer manager behind Gluetun" }
+    if icon == "byparr" { return "Cloudflare bypass behind Gluetun" }
+    if icon == "immich" { return "Self-hosted photo library" }
+    if icon == "portainer" { return "Docker management UI" }
+    if icon == "homepage" { return "Homelab dashboard" }
+    if icon == "npm" { return "Reverse proxy manager" }
+    if icon == "filebrowser" { return "Web file manager for /mnt/media" }
+    if icon == "pihole" { return "Local DNS for *.lab.arpa" }
+    if icon == "plex" { return "Media server for movies, shows, and music" }
+    ""
+}
+
+pub fn catalog_is_bundle(app: CatalogApp) -> bool {
+    app.images.len() > 1 || app.id == "media" || app.id == "metrics" || app.id == "monitoring"
+}
+
+priv fn catalog_entry_matches(app: CatalogApp, want: str, container: str) -> bool {
+    if catalog_is_bundle(app) { return false }
+    if app.id == want { return true }
+    if resolve_app_icon(app.id, app.id, "") == want { return true }
+    app.id == strip_app_affixes(container)
+}
+
+pub fn catalog_app_blurb(apps: Vec<CatalogApp>, icon: str, container: str, service: str, image: str) -> str {
+    let want = if icon.is_empty() { resolve_app_icon(container, service, image) } else { icon.clone() }
+    for a in apps {
+        if catalog_entry_matches(a, want, container) {
+            if !a.description.is_empty() && !looks_like_image_ref(a.description) { return a.description.clone() }
+        }
+    }
+    ""
+}
+
+pub fn resolve_app_description(label_desc: str, icon: str, display: str, container: str, service: str, image: str, catalog: Vec<CatalogApp>, status: str, health: str) -> str {
+    if !label_desc.is_empty() && !looks_like_image_ref(label_desc) && !looks_like_uptime(label_desc) { return label_desc.clone() }
+    let builtin = builtin_app_blurb(icon, display)
+    if display == "Immich ML" || display == "Immich Postgres" || display == "Immich Redis" { return builtin }
+    let from_catalog = catalog_app_blurb(catalog, icon, container, service, image)
+    if !from_catalog.is_empty() { return from_catalog }
+    if !builtin.is_empty() { return builtin }
+    if !status.is_empty() { return status.clone() }
+    if !health.is_empty() { return health.clone() }
+    "Running"
+}
+
+pub fn launcher_meta(description: str, cpu: str, mem: str, health: str) -> str {
+    if !description.is_empty() && !looks_like_image_ref(description) && !looks_like_uptime(description) { return description.clone() }
+    if !cpu.is_empty() && cpu != "—" && !mem.is_empty() && !looks_like_uptime(mem) { return "$cpu · $mem" }
+    if !mem.is_empty() && !looks_like_image_ref(mem) && !looks_like_uptime(mem) { return mem.clone() }
+    if !health.is_empty() { return health.clone() }
+    "Running"
+}
+
+pub fn canon_category(raw: str) -> str {
+    let c = lower_ascii(raw.trim()).replace("_", "-")
+    if c == "download" || c == "downloads" { return "downloads" }
+    if c == "photo" || c == "photos" { return "photos" }
+    if c == "file" || c == "files" { return "files" }
+    if c == "dns" || c == "adblock" { return "dns" }
+    c
+}
+
+pub fn builtin_app_category(icon: str) -> str {
+    if icon == "jellyfin" || icon == "seerr" || icon == "plex" { return "media" }
+    if icon == "qbittorrent" || icon == "sabnzbd" || icon == "sonarr" || icon == "radarr" || icon == "prowlarr" || icon == "byparr" || icon == "flaresolverr" { return "downloads" }
+    if icon == "immich" { return "photos" }
+    if icon == "filebrowser" { return "files" }
+    if icon == "gluetun" || icon == "caddy" || icon == "npm" || icon == "tailscale" { return "network" }
+    if icon == "pihole" || icon == "adguard" { return "dns" }
+    if icon == "deunhealth" || icon == "portainer" || icon == "homepage" || icon == "pulse" || icon == "dashboard" || icon == "docker" || icon == "postgresql" || icon == "redis" { return "system" }
+    if icon == "homeassistant" || icon == "n8n" { return "automation" }
+    if icon == "vaultwarden" { return "privacy" }
+    if icon == "shelbys-garden" { return "custom" }
+    ""
+}
+
+pub fn catalog_category_for(apps: Vec<CatalogApp>, icon: str, container: str, service: str, image: str) -> str {
+    let want = if icon.is_empty() { resolve_app_icon(container, service, image) } else { icon.clone() }
+    for a in apps {
+        if catalog_entry_matches(a, want, container) {
+            let cat = canon_category(a.category)
+            if !cat.is_empty() { return cat }
+        }
+    }
+    ""
+}
+
+pub fn resolve_app_category(label_cat: str, icon: str, container: str, service: str, image: str, catalog: Vec<CatalogApp>, discovered: bool) -> str {
+    let labeled = canon_category(label_cat)
+    if !labeled.is_empty() && labeled != "app" && labeled != "discovered" { return labeled }
+    let from_catalog = catalog_category_for(catalog, icon, container, service, image)
+    if !from_catalog.is_empty() { return from_catalog }
+    let builtin = builtin_app_category(if icon.is_empty() { resolve_app_icon(container, service, image) } else { icon.clone() })
+    if !builtin.is_empty() { return builtin }
+    if discovered { return "discovered" }
+    "system"
+}

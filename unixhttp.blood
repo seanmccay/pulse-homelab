@@ -1,0 +1,84 @@
+namespace pulse
+
+priv fn find_headers_end(buf: [u8]) -> u64 {
+    if buf.len() < 4 { return buf.len() }
+    for i in 0..(buf.len() - 3) {
+        if buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n' {
+            return i + 4
+        }
+    }
+    buf.len()
+}
+
+priv fn header_value(head: str, name: str) -> str {
+    let want = lower_ascii(name)
+    for line in head.lines() {
+        let lower = lower_ascii(line)
+        if lower.starts_with("$want:") {
+            let parts = line.split(":")
+            if parts.len() >= 2 {
+                let rest: str = ""
+                for i in 1..parts.len() {
+                    if i > 1 { rest.push(":") }
+                    rest.push(parts[i])
+                }
+                return rest.trim()
+            }
+        }
+    }
+    ""
+}
+
+priv fn decode_chunked(body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < body.len() {
+        let line_end = i
+        while line_end + 1 < body.len() && !(body[line_end] == '\r' && body[line_end + 1] == '\n') {
+            line_end += 1
+        }
+        if line_end + 1 >= body.len() { break }
+        let size_txt = bytes_str(body[i..line_end]).trim()
+        let size = parse_hex(size_txt)
+        i = line_end + 2
+        if size == 0 { break }
+        if i + size > body.len() { break }
+        for k in 0..size { out.push(body[i + k]) }
+        i += size
+        if i + 1 < body.len() && body[i] == '\r' { i += 2 }
+    }
+    out
+}
+
+pub fn unix_http(sock: str, method: str, path: str, body: str) -> str needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Unix.connect(sock)?
+    defer { std.sys.Net.close(move fd) ?? () }
+    let req: str = ""
+    req.push("$method $path HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n")
+    if body.len() > 0 {
+        req.push("Content-Type: application/json\r\nContent-Length: ${body.len()}\r\n")
+    }
+    req.push("\r\n")
+    req.push(body)
+    let raw: [u8] = req
+    std.sys.Net.send(fd, raw)?
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv(fd, mut buf)?
+        if n == 0 { break }
+    }
+    let bytes = buf.view_of()
+    let split = find_headers_end(bytes)
+    if split >= bytes.len() { return bytes_str(bytes) }
+    let head = bytes_str(bytes[0..split])
+    let rest = bytes[split..bytes.len()]
+    let te = lower_ascii(header_value(head, "Transfer-Encoding"))
+    if te.contains("chunked") {
+        return bytes_str(decode_chunked(rest).view_of())
+    }
+    bytes_str(rest)
+}
+
+pub fn unix_http_ok(sock: str, method: str, path: str) -> str needs { std.sys.Unix, std.sys.Net } {
+    try { unix_http(sock, method, path, "")? } catch { _ => "" }
+}

@@ -1,0 +1,470 @@
+/// Thin Wasm export wrapper binding a single-file preview `Model` / `Msg` to `ui.web.Surface`.
+namespace pulse.ui
+
+struct State {
+    model: Model
+    surface: ui.web.Surface<Msg>
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    std.hot.box_new<State>(State {
+        model: Model {}
+        surface: ui.web.Surface.open<Msg>(width, height, reduced)
+    })
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool {
+    std.hot.try_box_drop<State>(handle)
+}
+
+@export("step_surface")
+pub fn step_surface(
+    handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32],
+) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)
+    ui.web.write_header(h, mut header)
+}
+
+@export("edit_surface")
+pub fn edit_surface(
+    handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8],
+) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, draw, on)
+}
+
+// Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`
+// (all `Surface.copy_*` planes hold plain `Copy` values, never views into `s`).
+@export("read_surface_text")
+pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_text(mut out[0u64..len])
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_quads(mut out[0u64..len])
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_tris(mut out[0u64..len])
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_icons(mut out[0u64..len])
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_runs(mut out[0u64..len])
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_glyphs(mut out[0u64..len])
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_strokes(mut out[0u64..len])
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_images(mut out[0u64..len])
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_clips(mut out[0u64..len])
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_controls(mut out[0u64..len])
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_names(mut out[0u64..len])
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_surfaces(mut out[0u64..len])
+}
+
+priv fn copy_str(text: str, mut out: [u8]) -> u32 {
+    let raw: [u8] = text
+    let n = if raw.len() < out.len() { raw.len() } else { out.len() }
+    for i in 0..n { out[i] = raw[i] }
+    n.to_u32()
+}
+
+priv fn first_json_id(text: str, field: str) -> str {
+    try {
+        let raw: [u8] = text
+        let c = std.json.Cursor.new(raw)
+        if c.get_field(field)? is .Some(list) {
+            let cur = list
+            if cur.next_elem()? is .Some(el) {
+                if el.get_field("id")? is .Some(f) { return f.as_str()? }
+            }
+        }
+        ""
+    } catch { _ => "" }
+}
+
+@export("pulse_set_json")
+pub fn pulse_set_json(handle: u64, kind: u32, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = std.text.from_utf8_slice(data) ?? ""
+    match kind {
+        0 => s.model.health = text.clone()
+        1 => s.model.apps = text.clone()
+        2 => {
+            s.model.stacks = text.clone()
+            if s.model.stack_id.is_empty() { s.model.stack_id = first_json_id(text, "stacks") }
+            settle_service_vpn(mut s.model, text)
+        }
+        3 => {
+            s.model.catalog = text.clone()
+        }
+        4 => s.model.stats = text.clone()
+        5 => s.model.vpn = text.clone()
+        6 => s.model.config = text.clone()
+        7 => s.model.logs = text.clone()
+        8 => {
+            if s.model.notice != text { s.model.toast_detail = false }
+            s.model.notice = text.clone()
+            fail_service_vpn(mut s.model, text)
+        }
+        9 => {
+            s.model.vpn_cfg = text.clone()
+            hydrate_vpn_form(mut s.model)
+        }
+        10 => s.model.credentials = text.clone()
+        11 => hydrate_action_error(mut s.model, text)
+        12 => hydrate_vpn_feedback(mut s.model, text)
+        13 => s.model.action_busy = text.clone()
+        14 => {
+            s.model.hosted = text.clone()
+            hydrate_hosted(mut s.model)
+        }
+        15 => s.model.hosted_logs = text.clone()
+        16 => hydrate_app_feedback(mut s.model, text)
+        17 => s.model.service_stats = text.clone()
+        18 => s.model.vpn_secrets = text.clone()
+        _ => {
+            if s.model.notice != text { s.model.toast_detail = false }
+            s.model.notice = text.clone()
+        }
+    }
+    // Model updates happen outside App.on, so the idle host tick would skip draw
+    // unless the scene is marked dirty. Scene.invalidate is the public hook for that.
+    s.surface.win.invalidate()
+    true
+}
+
+@export("pulse_take_action")
+pub fn pulse_take_action(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let n = copy_str(s.model.pending, mut out)
+    s.model.pending = ""
+    n
+}
+
+@export("pulse_selected")
+pub fn pulse_selected(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    copy_str(s.model.stack_id, mut out)
+}
+
+@export("pulse_selected_app")
+pub fn pulse_selected_app(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    copy_str(s.model.app_slug, mut out)
+}
+
+@export("pulse_app_log_kind")
+pub fn pulse_app_log_kind(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    copy_str(s.model.app_log_kind, mut out)
+}
+
+priv fn reader_view_id(kind: str) -> ui.Id {
+    ui.key("root").child("shell").child("main").child("body").child("stack-split").child("inspect").child(kind).child(kind).child("shell").child("view")
+}
+
+@export("pulse_reader_scroll")
+pub fn pulse_reader_scroll(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.inspect_pane == 1 { s.surface.win.scroll_of(reader_view_id("compose")) }
+    else if s.model.inspect_pane == 2 { s.surface.win.scroll_of(reader_view_id("env")) }
+    else if s.model.inspect_pane == 3 { s.surface.win.scroll_of(reader_view_id("logs")) }
+    else { 0.0 }
+}
+
+@export("pulse_set_reader_scroll")
+pub fn pulse_set_reader_scroll(handle: u64, offset: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.reader_scroll != offset {
+        s.model.reader_scroll = offset
+        s.surface.win.invalidate()
+    }
+    true
+}
+
+priv fn reader_view_h(s: State, kind: str) -> f32 {
+    if s.surface.win.rect_of(reader_view_id(kind)) is .Some(r) { r.h } else { 0.0 }
+}
+
+@export("pulse_reader_h")
+pub fn pulse_reader_h(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.inspect_pane == 1 { reader_view_h(s, "compose") }
+    else if s.model.inspect_pane == 2 { reader_view_h(s, "env") }
+    else if s.model.inspect_pane == 3 { reader_view_h(s, "logs") }
+    else { 0.0 }
+}
+
+@export("pulse_set_reader_h")
+pub fn pulse_set_reader_h(handle: u64, height: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.reader_h != height {
+        s.model.reader_h = height
+        s.surface.win.invalidate()
+    }
+    true
+}
+
+priv fn stacks_root_id() -> ui.Id {
+    ui.key("root").child("shell").child("main").child("body").child("stack-split")
+}
+
+priv fn rect_bottom(s: State, id: ui.Id) -> f32 {
+    if s.surface.win.rect_of(id) is .Some(r) { r.y + r.h } else { 0.0 }
+}
+
+priv fn reader_card_kind(s: State) -> str {
+    if s.model.inspect_pane == 1 { "compose" }
+    else if s.model.inspect_pane == 2 { "env" }
+    else if s.model.inspect_pane == 3 { "logs" }
+    else { "" }
+}
+
+@export("pulse_list_bottom")
+pub fn pulse_list_bottom(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    rect_bottom(s, stacks_root_id().child("stack-list"))
+}
+
+@export("pulse_reader_card_bottom")
+pub fn pulse_reader_card_bottom(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let kind = reader_card_kind(s)
+    if kind.is_empty() { 0.0 } else { rect_bottom(s, stacks_root_id().child("inspect").child(kind)) }
+}
+
+@export("pulse_list_scroll")
+pub fn pulse_list_scroll(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.win.scroll_of(stacks_root_id().child("stack-list").child("list"))
+}
+
+@export("pulse_reader_card_x")
+pub fn pulse_reader_card_x(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let kind = reader_card_kind(s)
+    if kind.is_empty() { return 0.0 }
+    if s.surface.win.rect_of(stacks_root_id().child("inspect").child(kind)) is .Some(r) { r.x } else { 0.0 }
+}
+
+@export("pulse_reader_card_y")
+pub fn pulse_reader_card_y(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let kind = reader_card_kind(s)
+    if kind.is_empty() { return 0.0 }
+    if s.surface.win.rect_of(stacks_root_id().child("inspect").child(kind)) is .Some(r) { r.y } else { 0.0 }
+}
+
+@export("pulse_reader_card_w")
+pub fn pulse_reader_card_w(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let kind = reader_card_kind(s)
+    if kind.is_empty() { return 0.0 }
+    if s.surface.win.rect_of(stacks_root_id().child("inspect").child(kind)) is .Some(r) { r.w } else { 0.0 }
+}
+
+@export("pulse_reader_card_h")
+pub fn pulse_reader_card_h(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let kind = reader_card_kind(s)
+    if kind.is_empty() { return 0.0 }
+    if s.surface.win.rect_of(stacks_root_id().child("inspect").child(kind)) is .Some(r) { r.h } else { 0.0 }
+}
+
+priv fn main_body_id() -> ui.Id {
+    ui.key("root").child("shell").child("main").child("body")
+}
+
+@export("pulse_launch_bottom")
+pub fn pulse_launch_bottom(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    rect_bottom(s, main_body_id().child("launch-stack").child("launch").child("launch-list"))
+}
+
+@export("pulse_catalog_list_bottom")
+pub fn pulse_catalog_list_bottom(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    rect_bottom(s, main_body_id().child("catalog-stack").child("catalog").child("cat-list"))
+}
+
+@export("pulse_catalog_dock_bottom")
+pub fn pulse_catalog_dock_bottom(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    rect_bottom(s, main_body_id().child("catalog-stack").child("catalog").child("cat-batch"))
+}
+
+@export("pulse_vpn_bottom")
+pub fn pulse_vpn_bottom(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    rect_bottom(s, main_body_id().child("vpn-scroll"))
+}
+
+@export("pulse_vpn_flush")
+pub fn pulse_vpn_flush(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    flush_vpn_save(mut s.model)
+    s.surface.win.invalidate()
+    true
+}
+
+@export("pulse_details_scroll")
+pub fn pulse_details_scroll(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.win.scroll_of(stacks_root_id().child("inspect").child("details-scroll"))
+}
+
+@export("pulse_details_bottom")
+pub fn pulse_details_bottom(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    rect_bottom(s, stacks_root_id().child("inspect").child("details-scroll"))
+}
+
+@export("pulse_vpn_ui")
+pub fn pulse_vpn_ui(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    copy_str(vpn_ui_json(s.model), mut out)
+}
+
+@export("pulse_apps_flush")
+pub fn pulse_apps_flush(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    flush_app_save(mut s.model)
+    s.surface.win.invalidate()
+    true
+}
+
+@export("pulse_app_ui")
+pub fn pulse_app_ui(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    copy_str(app_ui_json(s.model), mut out)
+}
+
+priv fn apps_root_id() -> ui.Id {
+    ui.key("root").child("shell").child("main").child("body").child("apps-split")
+}
+
+@export("pulse_apps_list_bottom")
+pub fn pulse_apps_list_bottom(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    rect_bottom(s, apps_root_id().child("app-list"))
+}
+
+@export("pulse_apps_pane_bottom")
+pub fn pulse_apps_pane_bottom(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.app_pane == 0 { rect_bottom(s, apps_root_id().child("inspect").child("config-scroll")) }
+    else if s.model.app_pane == 1 { rect_bottom(s, apps_root_id().child("inspect").child("deploy-scroll")) }
+    else if s.model.app_pane == 2 { rect_bottom(s, apps_root_id().child("inspect").child("env-scroll")) }
+    else { rect_bottom(s, apps_root_id().child("inspect").child("app-logs")) }
+}
+
+@export("pulse_apps_list_scroll")
+pub fn pulse_apps_list_scroll(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.win.scroll_of(apps_root_id().child("app-list").child("list"))
+}
+

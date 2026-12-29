@@ -1,0 +1,894 @@
+namespace pulse
+
+test "secret keys are detected" {
+    assert secret_key("APP_PASSWORD")
+    assert secret_key("API_KEY")
+    assert secret_key("WG_PRIVATE")
+    assert secret_key("OPENVPN_PASSWORD")
+    assert !secret_key("PUID")
+    assert !secret_key("TZ")
+}
+
+test "env redaction masks secrets" {
+    let out = redact_env("PUID=1000\nAPP_PASSWORD=hunter2\nAPI_TOKEN=abc\n")
+    assert out.contains("PUID=1000")
+    assert out.contains("APP_PASSWORD=********")
+    assert out.contains("API_TOKEN=********")
+    assert !out.contains("hunter2")
+}
+
+test "vpn env patch preserves comments and blank secrets" {
+    let src = "# keep me\nVPN_TYPE=openvpn\nOPENVPN_PASSWORD=fixture-demo-pass-01\nTZ=America/Chicago\nMEDIA_STACK_NO_VPN=false\n"
+    let body = VpnConfigWrite {
+        provider: "mullvad"
+        vpn_type: "wireguard"
+        server_countries: "Canada"
+        server_regions: "Toronto"
+        openvpn_user: "demo-admin"
+        openvpn_password: ""
+        wireguard_private_key: ""
+        wireguard_addresses: "10.2.0.2/32"
+        media_via_vpn: false
+        restart: false
+    }
+    let next = apply_vpn_config(src, body)
+    assert next.contains("# keep me")
+    assert next.contains("TZ=America/Chicago")
+    assert next.contains("VPN_PROVIDER=mullvad")
+    assert next.contains("VPN_SERVICE_PROVIDER=mullvad")
+    assert next.contains("VPN_TYPE=wireguard")
+    assert next.contains("SERVER_COUNTRIES=Canada")
+    assert next.contains("OPENVPN_PASSWORD=fixture-demo-pass-01")
+    assert next.contains("MEDIA_STACK_NO_VPN=true")
+    let cfg = vpn_config_from_env(next, true)
+    assert cfg.provider == "mullvad"
+    assert !cfg.media_via_vpn
+    assert cfg.openvpn_password_set
+}
+
+test "credential keys match homelab conventions" {
+    assert credential_key("OPENVPN_PASSWORD")
+    assert credential_key("WIREGUARD_PRIVATE_KEY")
+    assert credential_key("IMMICH_API_KEY")
+    assert credential_key("DB_PASSWORD")
+    assert credential_key("FILEBROWSER_USER")
+    assert !credential_key("PUID")
+    assert !credential_key("WIREGUARD_ADDRESSES")
+    assert !credential_key("SERVER_COUNTRIES")
+    assert !credential_key("NPM_ADMIN_PORT")
+    assert !credential_key("PORTAINER_PORT")
+    assert !credential_key("FILEBROWSER_PORT")
+    assert credential_secret("PASSWORD")
+    assert credential_secret("FILEBROWSER_ADMIN_PW")
+    assert !credential_secret("USERNAME")
+    provide { std.sys.Host } {
+        let reply = credentials_from_env("jellyfin", "Jellyfin", "jellyfin", "https://jellyfin.lab.arpa", "USERNAME=demo-admin\nPASSWORD=fixture-demo-pass-01\n", [], "")
+        assert reply.services.len() == 1
+        assert reply.services[0].fields.len() >= 3
+    }
+}
+
+test "vpn credentials stay on gluetun" {
+    provide { std.sys.Host } {
+    let env = "USERNAME=demo-admin\nPASSWORD=fixture-demo-pass-01\nWIREGUARD_ADDRESSES=10.2.0.2/32\nOPENVPN_PASSWORD=fixture-demo-pass-01\nVPN_USER=demo-admin\n"
+    let jelly = credentials_from_env("jellyfin", "Jellyfin", "jellyfin", "https://jellyfin.lab.arpa", env, [], "")
+    assert jelly.services.len() == 1
+    let jelly_has_vpn = false
+    for field in jelly.services[0].fields {
+        if field.key == "WIREGUARD_ADDRESSES" || field.key == "OPENVPN_PASSWORD" || field.key == "VPN_USER" { jelly_has_vpn = true }
+    }
+    assert !jelly_has_vpn
+    let glue = credentials_from_env("gluetun", "Gluetun", "gluetun", "", env, [], "")
+    let glue_has_pass = false
+    let glue_has_addr = false
+    for field in glue.services[0].fields {
+        if field.key == "OPENVPN_PASSWORD" || field.key == "VPN_USER" { glue_has_pass = true }
+        if field.key == "WIREGUARD_ADDRESSES" { glue_has_addr = true }
+    }
+    assert glue_has_pass
+    assert !glue_has_addr
+    }
+}
+
+test "sidebar hostname prefers override then files" {
+    assert pick_host_name("pulse-lab", "mounted-host", "runtime-host") == "pulse-lab"
+    assert pick_host_name("", "mounted-host", "runtime-host") == "mounted-host"
+    assert pick_host_name("", "", "runtime-host") == "runtime-host"
+    assert pick_host_name("  ", "", "") == "homelab"
+}
+
+test "fixture compose is long enough for the stacks reader" {
+    let c = fixture_containers()[0].clone()
+    let yml = fixture_compose(c)
+    assert yml.lines().len() >= 305
+    assert yml.contains("pulse-compose-eof")
+    assert fixture_logs(c).lines().len() >= 80
+    assert fixture_env(c).lines().len() >= 30
+    assert fixture_compose(c).contains("must/wrap/inside/the/compose/reader")
+}
+
+test "pulse and homelab enable labels" {
+    assert label_enabled([("pulse.enable", "true")])
+    assert label_enabled([("homelab.enable", "yes")])
+    assert !label_enabled([("pulse.enable", "false")])
+}
+
+test "download names count as vpn dependents" {
+    assert download_vpn("qbittorrent")
+    assert download_vpn("sabnzbd")
+    assert download_vpn("gluetun")
+    assert download_vpn("byparr")
+    assert !download_vpn("jellyfin")
+    assert !download_vpn("immich")
+    assert container_vpn([("pulse.vpn", "true")], "jellyfin")
+    assert container_vpn([], "sonarr")
+    assert !container_vpn([], "filebrowser")
+}
+
+test "mock seed includes phase 0 apps" {
+    let stacks = mock_seed()
+    assert stacks.len() == 10
+    assert mock_find(stacks, "jellyfin") is .Some(_)
+    assert mock_find(stacks, "qbittorrent") is .Some(_)
+    let .Some(i) = mock_find(stacks, "prowlarr") else { assert false }
+    assert stacks[i].vpn
+    let .Some(s) = mock_find(stacks, "media") else { assert false }
+    assert stacks[s].containers.len() == 15
+}
+
+test "mock stop changes state" {
+    let stacks = mock_seed()
+    assert mock_set_state(mut stacks, "jellyfin", "stopped")
+    let .Some(i) = mock_find(stacks, "jellyfin") else { assert false }
+    assert stacks[i].state == "stopped"
+}
+
+test "catalog filter matches query" {
+    let apps: Vec<CatalogApp> = [
+        CatalogApp { id: "jellyfin", name: "Jellyfin", category: "media", source: "phase0", description: "movies", vpn: false, port: 8096, subdomain: "jellyfin", icon: "film", image: "", images: [] },
+        CatalogApp { id: "pihole", name: "Pi-hole", category: "dns", source: "phase4", description: "dns", vpn: false, port: 80, subdomain: "pihole", icon: "shield", image: "", images: [] },
+        CatalogApp { id: "qbittorrent", name: "qBittorrent", category: "download", source: "phase0", description: "torrent", vpn: true, port: 8089, subdomain: "qbittorrent", icon: "download", image: "", images: [] },
+    ]
+    assert catalog_filter(apps, "media", "").len() == 1
+    assert catalog_filter(apps, "all", "hole").len() == 1
+    assert catalog_filter(apps, "downloads", "").len() == 1
+}
+
+test "module merge skips phase 0 duplicates" {
+    let base: Vec<CatalogApp> = [
+        CatalogApp { id: "jellyfin", name: "Jellyfin", category: "media", source: "phase0", description: "movies", vpn: false, port: 8096, subdomain: "jellyfin", icon: "film", image: "", images: [] },
+        CatalogApp { id: "filebrowser", name: "FileBrowser", category: "files", source: "phase0", description: "files", vpn: false, port: 8086, subdomain: "files", icon: "folder", image: "", images: [] },
+    ]
+    let extra: Vec<CatalogApp> = [
+        CatalogApp { id: "jellyfin", name: "Jellyfin", category: "media", source: "modules", description: "stream", vpn: false, port: 8080, subdomain: "jellyfin", icon: "film", image: "jellyfin/jellyfin:12.4", images: ["jellyfin/jellyfin:12.4"] },
+        CatalogApp { id: "files", name: "File Browser", category: "tools", source: "modules", description: "files", vpn: false, port: 8080, subdomain: "files", icon: "folder", image: "filebrowser", images: ["filebrowser"] },
+        CatalogApp { id: "plex", name: "Plex", category: "media", source: "modules", description: "plex", vpn: false, port: 8080, subdomain: "plex", icon: "play", image: "plex", images: ["plex"] },
+    ]
+    let merged = merge_catalog(base, extra)
+    assert merged.len() == 3
+    assert catalog_has(merged, "jellyfin")
+    assert catalog_has(merged, "filebrowser")
+    assert catalog_has(merged, "plex")
+    assert !catalog_has(merged, "files")
+}
+
+test "merged catalog has phase 0 and module apps" {
+    provide { std.sys.Host } {
+    let apps = load_catalog("catalog")
+    assert apps.len() == 86
+    assert catalog_has(apps, "jellyfin")
+    assert catalog_has(apps, "filebrowser")
+    assert catalog_has(apps, "qbittorrent")
+    assert catalog_has(apps, "plex")
+    assert catalog_has(apps, "vaultwarden")
+    assert catalog_has(apps, "homeassistant")
+    assert catalog_has(apps, "n8n")
+    assert !catalog_has(apps, "files")
+    assert catalog_filter(apps, "media", "navidrome").len() == 1
+    assert catalog_filter(apps, "all", "plex").len() >= 1
+    assert catalog_filter(apps, "privacy", "").len() >= 1
+    assert catalog_filter(apps, "downloads", "").len() >= 1
+    let plex_home = false
+    let jelly_git = false
+    let garden_blank = false
+    let pihole_image = false
+    for a in apps {
+        if a.id == "plex" && a.homepage == "https://www.plex.tv/" && a.github == "https://github.com/plexinc/pms-docker" { plex_home = true }
+        if a.id == "jellyfin" && a.homepage == "https://jellyfin.org/" && a.github == "https://github.com/jellyfin/jellyfin" { jelly_git = true }
+        if a.id == "shelbys-garden" && a.homepage.is_empty() && a.github.is_empty() { garden_blank = true }
+        if a.id == "pihole" && a.image == "pihole/pihole:latest" { pihole_image = true }
+    }
+    assert plex_home
+    assert jelly_git
+    assert garden_blank
+    assert pihole_image
+    }
+}
+
+test "catalog batch install reports per-module results" {
+    provide { std.sys.Host } {
+    let cfg = Config {
+        mode: "mock"
+        readonly: false
+        stacks_dir: "stacks"
+        catalog_dir: "catalog"
+        web_dir: "web"
+        docker_sock: ""
+        gluetun_url: ""
+        base_domain: "lab.arpa"
+        port: 8080
+        data_root: "/data"
+        media_root: "/media"
+        host_root: "/"
+        vpn_env: ".env"
+        core_compose: "compose.core.yml"
+        apps_dir: "/tmp/pulse-apps-test"
+    }
+    let store = Store { cfg, mock: mock_seed(), live: [], events: [], seq: 0, vpn_env: "", hosted: [], service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0 }
+    let reply = store.install_batch(InstallBatchWrite { ids: ["plex", "navidrome", "jellyfin"], vpn: false })
+    assert reply.installed.contains("plex")
+    assert reply.installed.contains("navidrome")
+    assert !reply.ok
+    assert reply.failed.len() == 1
+    assert reply.failed[0].id == "jellyfin"
+    assert mock_find(store.mock, "plex") is .Some(_)
+    assert mock_find(store.mock, "navidrome") is .Some(_)
+    }
+}
+
+test "module install synthesizes compose from image metadata" {
+    let app = CatalogApp {
+        id: "plex"
+        name: "Plex"
+        category: "media"
+        source: "modules"
+        description: "Media server"
+        vpn: false
+        port: 8080
+        subdomain: "plex"
+        icon: "play"
+        image: "linuxserver/plex:latest"
+        images: ["linuxserver/plex:latest"]
+    }
+    let cfg = Config {
+        mode: "mock"
+        readonly: false
+        stacks_dir: "stacks"
+        catalog_dir: "catalog"
+        web_dir: "web"
+        docker_sock: ""
+        gluetun_url: ""
+        base_domain: "lab.arpa"
+        port: 8080
+        data_root: "/data"
+        media_root: "/media"
+        host_root: "/"
+        vpn_env: ".env"
+        core_compose: "compose.core.yml"
+        apps_dir: "/tmp/pulse-apps-test"
+    }
+    let yml = synthesize_compose(app, cfg, "plex", false)
+    assert yml.contains("linuxserver/plex:latest")
+    assert yml.contains("caddy: plex.lab.arpa")
+    assert yml.contains("pulse.enable")
+}
+
+test "fixture container names resolve to bundled icons" {
+    assert resolve_app_icon("sb-jellyfin", "jellyfin", "jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771") == "jellyfin"
+    assert resolve_app_icon("sb-seerr", "seerr", "fallenbagel/jellyseerr:2.7.3@sha256:abc") == "seerr"
+    assert resolve_app_icon("sb-gluetun", "gluetun", "qmcgaw/gluetun:v3") == "gluetun"
+    assert resolve_app_icon("sb-deunhealth", "deunhealth", "qmcgaw/deunhealth:v0.9.1") == "deunhealth"
+    assert resolve_app_icon("sb-qbittorrent", "qbittorrent", "lscr.io/linuxserver/qbittorrent:5.3.1") == "qbittorrent"
+    assert resolve_app_icon("sb-sabnzbd", "sabnzbd", "lscr.io/linuxserver/sabnzbd:5.2.0") == "sabnzbd"
+    assert resolve_app_icon("sb-sonarr", "sonarr", "lscr.io/linuxserver/sonarr:4.0.20") == "sonarr"
+    assert resolve_app_icon("sb-radarr", "radarr", "lscr.io/linuxserver/radarr:6.4.4") == "radarr"
+    assert resolve_app_icon("sb-prowlarr", "prowlarr", "lscr.io/linuxserver/prowlarr:3.1.0") == "prowlarr"
+    assert resolve_app_icon("sb-byparr", "byparr", "ghcr.io/thephaseless/byparr:1.3.1") == "byparr"
+    assert resolve_app_icon("sb-immich-server", "immich-server", "ghcr.io/immich-app/immich-server:v3.4.3") == "immich"
+    assert resolve_app_icon("immich_server", "immich_server", "ghcr.io/immich-app/immich-server:v3.4.3") == "immich"
+    assert resolve_app_icon("sb-immich-ml", "immich-ml", "ghcr.io/immich-app/immich-machine-learning:v3.4.3") == "immich"
+    assert resolve_app_icon("immich_machine_learning", "immich_machine_learning", "ghcr.io/immich-app/immich-machine-learning:v3.4.3") == "immich"
+    assert resolve_app_icon("sb-immich-postgres", "immich-postgres", "ghcr.io/immich-app/postgres:16") == "postgresql"
+    assert resolve_app_icon("immich_postgres", "immich_postgres", "tensorchord/pgvecto-rs:pg16") == "postgresql"
+    assert resolve_app_icon("sb-immich-redis", "immich-redis", "redis:7") == "redis"
+    assert resolve_app_icon("immich_redis", "immich_redis", "redis:7") == "redis"
+    assert resolve_app_icon("sb-portainer", "portainer", "portainer/portainer-ce:2.33.6") == "portainer"
+    assert resolve_app_icon("sb-homepage", "homepage", "ghcr.io/gethomepage/homepage:v1.8.0") == "homepage"
+    assert resolve_app_icon("sb-npm", "npm", "jc21/nginx-proxy-manager:2.13.5") == "npm"
+    assert resolve_app_icon("sb-filebrowser", "filebrowser", "gtstef/filebrowser:2.1.0-stable") == "filebrowser"
+    assert resolve_app_icon("sb-dashboard", "dashboard", "homelab/dashboard:1.0.0") == "dashboard"
+    assert resolve_app_icon("pulse-test", "pulse", "pulse:local@sha256:4747") == "pulse"
+    assert resolve_app_icon("pulse", "pulse", "pulse:local") == "pulse"
+    assert resolve_app_icon("unknown", "", "ghcr.io/immich-app/immich-server:v3@sha256:ffff") == "immich"
+    assert display_app_name("", "sb-jellyfin", "jellyfin", "") == "Jellyfin"
+    assert display_app_name("", "sb-npm", "npm", "") == "Nginx Proxy Manager"
+    assert display_app_name("", "pulse-test", "pulse", "") == "Pulse"
+    assert display_app_name("", "sb-immich-ml", "immich-ml", "") == "Immich ML"
+    assert display_app_name("", "sb-immich-postgres", "immich-postgres", "") == "Immich Postgres"
+    assert display_app_name("", "sb-immich-redis", "immich-redis", "") == "Immich Redis"
+    assert looks_like_image_ref("jellyfin/jellyfin:12.4@sha256:abcd")
+    assert !looks_like_image_ref("Movies and TV with hardware transcoding")
+    assert resolve_app_description("", "pulse", "Pulse", "pulse-test", "pulse", "pulse:local", [], "Up 12 minutes", "healthy") == "Homelab control plane and container dashboard"
+    assert resolve_app_description("", "dashboard", "Dashboard", "sb-dashboard", "dashboard", "homelab/dashboard:1.0.0", [], "Up 6 hours", "healthy") == "Homelab dashboard"
+    assert display_app_name("", "sb-dashboard", "dashboard", "homelab/dashboard:1.0.0") == "Dashboard"
+    assert resolve_app_description("", "immich", "Immich ML", "sb-immich-ml", "immich-ml", "ghcr.io/immich-app/immich-machine-learning:v3", [], "Up 6 hours", "healthy") == "Immich machine learning sidecar"
+    assert resolve_app_description("", "jellyfin", "Jellyfin", "sb-jellyfin", "jellyfin", "jellyfin/jellyfin:12.4", [], "Up 6 hours", "healthy") == "Movies and TV with hardware transcoding"
+    let catalog: Vec<CatalogApp> = [
+        CatalogApp { id: "plex", name: "Plex", category: "media", source: "modules", description: "Catalog plex blurb", vpn: false, port: 32400, subdomain: "plex", icon: "play", image: "plexinc/pms-docker:latest", images: ["plexinc/pms-docker:latest"] },
+    ]
+    assert resolve_app_description("", "plex", "Plex", "sb-plex", "plex", "plexinc/pms-docker:latest", catalog, "Up 3 hours", "healthy") == "Catalog plex blurb"
+    assert resolve_app_description("", "mystery", "mystery", "mystery", "", "mystery:1", [], "Up 2 minutes", "running") == "Up 2 minutes"
+    assert looks_like_uptime("Up 12 minutes")
+    assert !looks_like_uptime("Homelab control plane and container dashboard")
+}
+
+test "live containers resolve canonical launcher categories" {
+    assert canon_category("download") == "downloads"
+    assert canon_category("Downloads") == "downloads"
+    assert builtin_app_category("jellyfin") == "media"
+    assert builtin_app_category("qbittorrent") == "downloads"
+    assert builtin_app_category("immich") == "photos"
+    assert builtin_app_category("filebrowser") == "files"
+    assert builtin_app_category("gluetun") == "network"
+    assert builtin_app_category("caddy") == "network"
+    assert builtin_app_category("pulse") == "system"
+    assert builtin_app_category("deunhealth") == "system"
+    assert resolve_app_category("", "jellyfin", "sb-jellyfin", "jellyfin", "jellyfin/jellyfin:12.4", [], true) == "media"
+    assert resolve_app_category("download", "qbittorrent", "sb-qbittorrent", "qbittorrent", "lscr.io/linuxserver/qbittorrent:5.3.1", [], false) == "downloads"
+    assert resolve_app_category("", "pulse", "pulse-test", "pulse", "pulse:local", [], true) == "system"
+    assert resolve_app_category("", "mystery", "mystery", "", "mystery:1", [], true) == "discovered"
+}
+
+test "gluetun status payloads never stay as raw json" {
+    let ip_json = "{\"public_ip\":\"203.0.113.9\",\"country\":\"Canada\",\"region\":\"Ontario\",\"city\":\"Toronto\"}"
+    assert parse_gluetun_public_ip(ip_json) == "203.0.113.9"
+    assert parse_gluetun_location(ip_json) == "Toronto, Ontario, Canada"
+    assert parse_gluetun_public_ip("{\"unexpected\":true}") == ""
+    assert parse_gluetun_detail("{\"status\":\"running\"}", true) == ""
+    assert parse_gluetun_detail("{\"status\":\"running\"}", false) == "Running"
+    assert parse_gluetun_detail("{\"ok\":true}", true) == ""
+    assert !looks_like_json_payload(parse_gluetun_detail("{\"status\":\"running\"}", true))
+    assert !looks_like_json_payload(parse_gluetun_detail("{\"ok\":true}", true))
+    assert vpn_gateway_container("sb-gluetun")
+    assert vpn_gateway_container("Gluetun")
+    assert !vpn_gateway_container("qbittorrent")
+}
+
+test "existing containers prefer docker lifecycle over compose recreate" {
+    assert prefer_container_lifecycle("start", 1)
+    assert prefer_container_lifecycle("stop", 2)
+    assert prefer_container_lifecycle("restart", 1)
+    assert !prefer_container_lifecycle("pull", 1)
+    assert !prefer_container_lifecycle("start", 0)
+    assert compose_project_name("sb-filebrowser", "media") == "media"
+    assert compose_project_name("filebrowser", "") == "filebrowser"
+}
+
+test "fixture inventory covers live container names and alerts" {
+    let rows = fixture_containers()
+    assert rows.len() == 40
+    assert fixture_find(rows, "sb-jellyfin") is .Some(_)
+    assert fixture_find(rows, "pulse-test") is .Some(_)
+    assert fixture_find(rows, "media") is .Some(_)
+    let spark_n: u64 = 0
+    let spark_running: u64 = 0
+    for c in rows {
+        if c.stack == "media" {
+            spark_n += 1
+            if c.state == "running" { spark_running += 1 }
+        }
+    }
+    assert spark_n == 15
+    assert spark_running == 14
+    let .Some(p) = fixture_find(rows, "pulse") else { assert false }
+    assert !label_enabled(rows[p].labels)
+    let .Some(i) = fixture_find(rows, "sb-deunhealth") else { assert false }
+    assert container_alert(rows[i].state, rows[i].status) == "warn"
+    let .Some(j) = fixture_find(rows, "sb-npm") else { assert false }
+    assert container_alert(rows[j].state, rows[j].status) == "error"
+    assert rows[0].image.contains("sha256:")
+    assert rows[0].name == "sb-jellyfin"
+    assert rows[0].digest.starts_with("sha256:")
+    assert rows[0].networks == "media_default"
+    assert image_digest_of(rows[0].image).starts_with("sha256:")
+    assert short_container_id(rows[0].id) == "fix-sb-jelly"
+}
+
+test "hosted app slugs stay url safe" {
+    assert hosted_slugify("Shelby's Garden") == "shelbys-garden"
+    assert hosted_slugify("Homelab Status API") == "homelab-status-api"
+    assert hosted_slugify("  ") == "app"
+}
+
+test "hosted domains normalize and drive the open url" {
+    match normalize_hosted_domain("  https://Garden.Home.Arpa/  ") {
+        .Ok(v) => assert v == "garden.home.arpa"
+        .Err(_) => assert false
+    }
+    match normalize_hosted_domain("http://garden.home.arpa") {
+        .Ok(v) => assert v == "garden.home.arpa"
+        .Err(_) => assert false
+    }
+    match normalize_hosted_domain("   ") {
+        .Ok(v) => assert v.is_empty()
+        .Err(_) => assert false
+    }
+    match normalize_hosted_domain("bad domain") {
+        .Ok(_) => assert false
+        .Err(_) => assert true
+    }
+    match normalize_hosted_domain("garden.home.arpa:8080") {
+        .Ok(_) => assert false
+        .Err(_) => assert true
+    }
+    let local = HostedApp { slug: "shelbys-garden", host_port: 8501, tailscale: true, domain: "" }
+    let plain = HostedApp { slug: "homelab-status", host_port: 8502, tailscale: false, domain: "" }
+    let named = HostedApp { slug: "shelbys-garden", host_port: 8501, tailscale: true, domain: "garden.home.arpa" }
+    provide { std.sys.Host } {
+        let tailscale_domain = hosted_tailscale_domain()
+        if tailscale_domain.is_empty() {
+            assert hosted_url(local) == "http://127.0.0.1:8501"
+        } else {
+            assert hosted_url(local) == "https://shelbys-garden.$tailscale_domain"
+        }
+        assert hosted_url(plain) == "http://127.0.0.1:8502"
+        assert hosted_url(named) == "http://garden.home.arpa"
+        assert !hosted_local_https()
+    }
+    assert hosted_tailscale_url_for("shelbys-garden", "lab.example.ts.net") == "https://shelbys-garden.lab.example.ts.net"
+    assert hosted_tailscale_url_for("shelbys-garden", "") == ""
+    assert hosted_url_for(local, false) == "http://127.0.0.1:8501"
+    assert hosted_url_for(named, false) == "http://garden.home.arpa"
+    assert hosted_url_for(named, true) == "https://garden.home.arpa"
+}
+
+test "apps.json without domain stays backward compatible" {
+    try {
+        let file = std.json.decode<HostedStoreFile>("{\"apps\":[{\"slug\":\"shelbys-garden\",\"name\":\"Shelby's Garden\",\"host_port\":8501}]}")?
+        assert file.apps.len() == 1
+        assert file.apps[0].domain.is_empty()
+        assert file.apps[0].npm_sync.is_empty()
+        provide { std.sys.Host } {
+            assert hosted_url(file.apps[0]) == "http://127.0.0.1:8501"
+        }
+    } catch { _ => assert false }
+}
+
+test "npm sync stays unconfigured without credentials" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        assert !npm_configured()
+        assert npm_cert_id() == 0
+        assert npm_sync_domain("shelbys-garden", "", "garden.home.arpa", 8080) == "unconfigured"
+    }
+}
+
+test "npm proxy update preserves existing tls fields" {
+    let existing = "{\"id\":7,\"domain_names\":[\"garden.home.arpa\"],\"certificate_id\":4,\"ssl_forced\":true,\"http2_support\":true,\"hsts_enabled\":true,\"hsts_subdomains\":true,\"allow_websocket_upgrade\":false,\"block_exploits\":false,\"caching_enabled\":true,\"advanced_config\":\"proxy_read_timeout 120s;\",\"access_list_id\":3,\"locations\":[{\"path\":\"/api\",\"forward_port\":8081}],\"meta\":{\"letsencrypt_agree\":true,\"dns_challenge\":false}}"
+    let body = npm_proxy_body_for("garden.home.arpa", "shelbys-garden", 8080, existing, 1)
+    assert body.contains("\"certificate_id\":4")
+    assert !body.contains("\"certificate_id\":0")
+    assert !body.contains("\"certificate_id\":1")
+    assert body.contains("\"ssl_forced\":true")
+    assert body.contains("\"http2_support\":true")
+    assert body.contains("\"hsts_enabled\":true")
+    assert body.contains("\"hsts_subdomains\":true")
+    assert body.contains("\"allow_websocket_upgrade\":false")
+    assert body.contains("\"block_exploits\":false")
+    assert body.contains("\"caching_enabled\":true")
+    assert body.contains("\"advanced_config\":\"proxy_read_timeout 120s;\"")
+    assert body.contains("\"letsencrypt_agree\":true")
+    assert body.contains("\"access_list_id\":3")
+    assert body.contains("\"path\":\"/api\"")
+}
+
+test "npm proxy create attaches PULSE_NPM_CERT_ID" {
+    let created = npm_proxy_body_for("garden.home.arpa", "shelbys-garden", 8080, "", 1)
+    assert created.contains("\"certificate_id\":1")
+    assert created.contains("\"ssl_forced\":true")
+    assert created.contains("\"http2_support\":true")
+    assert created.contains("\"allow_websocket_upgrade\":true")
+    assert created.contains("\"hsts_enabled\":false")
+    let plain = npm_proxy_body_for("garden.home.arpa", "shelbys-garden", 8080, "", 0)
+    assert plain.contains("\"certificate_id\":0")
+    assert plain.contains("\"ssl_forced\":false")
+    assert plain.contains("\"http2_support\":false")
+    let uncertified = "{\"id\":7,\"certificate_id\":0,\"ssl_forced\":false,\"http2_support\":false,\"hsts_enabled\":false,\"hsts_subdomains\":false,\"allow_websocket_upgrade\":true,\"block_exploits\":true,\"caching_enabled\":false,\"advanced_config\":\"\",\"meta\":{\"letsencrypt_agree\":false,\"dns_challenge\":false}}"
+    let attached = npm_proxy_body_for("garden.home.arpa", "shelbys-garden", 8080, uncertified, 1)
+    assert attached.contains("\"certificate_id\":1")
+    assert attached.contains("\"ssl_forced\":true")
+    assert attached.contains("\"http2_support\":true")
+    assert attached.contains("\"allow_websocket_upgrade\":true")
+    assert attached.contains("\"hsts_enabled\":false")
+}
+
+priv fn test_live(name: str, service: str, image: str, stack: str, ports: str, labels: Vec<(str, str)>, network_mode: str) -> LiveContainer {
+    LiveContainer {
+        id: "cid-$name-0123456789ab"
+        name: name.clone()
+        state: "running"
+        status: "Up 1 hour"
+        image: image.clone()
+        stack: stack.clone()
+        service: service.clone()
+        ports: ports.clone()
+        labels: labels.clone()
+        digest: ""
+        networks: ""
+        network_mode: network_mode.clone()
+    }
+}
+
+test "launcher open falls back to published localhost ports" {
+    let jelly = test_live("jellyfin", "jellyfin", "jellyfin/jellyfin:12.4", "jellyfin", "8096:8096/tcp", [], "")
+    let jelly_peers: Vec<LiveContainer> = [jelly.clone()]
+    assert live_open_url(jelly, jelly_peers) == "http://127.0.0.1:8096"
+    let labeled = test_live("jellyfin", "jellyfin", "jellyfin/jellyfin:12.4", "jellyfin", "8096:8096/tcp", [("pulse.url", "https://jellyfin.lab.arpa")], "")
+    let labeled_peers: Vec<LiveContainer> = [labeled.clone()]
+    assert live_open_url(labeled, labeled_peers) == "https://jellyfin.lab.arpa"
+    let routed = test_live("jellyfin", "jellyfin", "jellyfin/jellyfin:12.4", "jellyfin", "8096:8096/tcp", [("caddy", "jellyfin.lab.arpa")], "")
+    let routed_peers: Vec<LiveContainer> = [routed.clone()]
+    assert live_open_url(routed, routed_peers) == "https://jellyfin.lab.arpa"
+    let pulse = test_live("pulse", "pulse", "pulse:local", "pulse", "8445:8080/tcp", [("caddy", "pulse.lab.arpa")], "")
+    let pulse_peers: Vec<LiveContainer> = [pulse.clone()]
+    assert live_open_url(pulse, pulse_peers) == "http://127.0.0.1:8445"
+    let pulse_explicit = test_live("pulse", "pulse", "pulse:local", "pulse", "8445:8080/tcp", [("pulse.url", "https://pulse.example.com"), ("caddy", "pulse.lab.arpa")], "")
+    let pulse_explicit_peers: Vec<LiveContainer> = [pulse_explicit.clone()]
+    assert live_open_url(pulse_explicit, pulse_explicit_peers) == "https://pulse.example.com"
+    let npm = test_live("npm", "npm", "jc21/nginx-proxy-manager:2.13.5", "infra", "80:80/tcp, 443:443/tcp, 8150:81/tcp", [], "")
+    let npm_peers: Vec<LiveContainer> = [npm.clone()]
+    assert live_open_url(npm, npm_peers) == "http://127.0.0.1:8150"
+    assert npm_admin_host_port("80:80/tcp, 443:443/tcp, 8150:81/tcp") == 8150
+    let glue = test_live("gluetun", "gluetun", "qmcgaw/gluetun:v3", "jellyfin", "8089:8080/tcp, 8186:8081/tcp, 8989:8989/tcp, 7878:7878/tcp, 8181:9696/tcp, 5055:5055/tcp", [], "")
+    let qbit = test_live("qbittorrent", "qbittorrent", "lscr.io/linuxserver/qbittorrent:5.3.1", "jellyfin", "", [], "service:gluetun")
+    let sab = test_live("sabnzbd", "sabnzbd", "lscr.io/linuxserver/sabnzbd:5.2.0", "jellyfin", "", [], "container:gluetun")
+    let sonarr = test_live("sonarr", "sonarr", "lscr.io/linuxserver/sonarr:4.0.20", "jellyfin", "", [], "service:gluetun")
+    let radarr = test_live("radarr", "radarr", "lscr.io/linuxserver/radarr:6.4.4", "jellyfin", "", [], "service:gluetun")
+    let prowlarr = test_live("prowlarr", "prowlarr", "lscr.io/linuxserver/prowlarr:3.1.0", "jellyfin", "", [], "service:gluetun")
+    let seerr = test_live("seerr", "seerr", "fallenbagel/jellyseerr:2.7.3", "jellyfin", "", [], "container:cid-gluetun-0123456789ab")
+    let peers: Vec<LiveContainer> = [glue.clone(), qbit.clone(), sab.clone(), sonarr.clone(), radarr.clone(), prowlarr.clone(), seerr.clone()]
+    let none: Vec<LiveContainer> = []
+    assert network_mode_peer("service:gluetun") == "gluetun"
+    assert network_mode_peer("container:gluetun") == "gluetun"
+    assert live_open_url(qbit, peers) == "http://127.0.0.1:8089"
+    assert live_open_url(sab, peers) == "http://127.0.0.1:8186"
+    assert live_open_url(sonarr, peers) == "http://127.0.0.1:8989"
+    assert live_open_url(radarr, peers) == "http://127.0.0.1:7878"
+    assert live_open_url(prowlarr, peers) == "http://127.0.0.1:8181"
+    assert live_open_url(seerr, peers) == "http://127.0.0.1:5055"
+    assert live_open_url(glue, peers) == ""
+    assert live_open_url(test_live("deunhealth", "deunhealth", "qmcgaw/deunhealth:v0.9.1", "jellyfin", "", [], ""), none) == ""
+    assert live_open_url(test_live("byparr", "byparr", "ghcr.io/thephaseless/byparr:1.3.1", "jellyfin", "8191:8191/tcp", [], ""), none) == ""
+    assert live_open_url(test_live("immich-db", "immich-db", "ghcr.io/immich-app/postgres:16", "immich", "5432:5432/tcp", [], ""), none) == ""
+    assert live_open_url(test_live("immich-redis", "immich-redis", "redis:7", "immich", "6379:6379/tcp", [], ""), none) == ""
+    assert live_open_url(test_live("immich-ml", "immich-ml", "ghcr.io/immich-app/immich-machine-learning:v3", "immich", "", [], ""), none) == ""
+    assert live_open_url(test_live("postgres", "postgres", "postgres:16", "infra", "5432:5432/tcp", [], ""), none) == ""
+    assert live_open_url(test_live("redis", "redis", "redis:7", "infra", "6379:6379/tcp", [], ""), none) == ""
+    assert live_open_url(test_live("mariadb", "mariadb", "mariadb:11", "infra", "3306:3306/tcp", [], ""), none) == ""
+    assert live_open_url(test_live("mysql", "mysql", "mysql:8", "infra", "3306:3306/tcp", [], ""), none) == ""
+}
+
+test "stack display names keep the compose project" {
+    let jelly = test_live("jellyfin", "jellyfin", "jellyfin/jellyfin:12.4", "jellyfin", "8096:8096/tcp", [], "")
+    let deun = test_live("deunhealth", "deunhealth", "qmcgaw/deunhealth:v0.9.1", "jellyfin", "", [], "")
+    let jelly_stack: Vec<LiveContainer> = [jelly, deun]
+    let stack = stack_from_live("jellyfin", jelly_stack)
+    assert stack.name == "Jellyfin"
+    let server = test_live("immich-server", "immich-server", "ghcr.io/immich-app/immich-server:v3", "homelab", "2283:2283/tcp", [], "")
+    let db = test_live("immich-db", "immich-db", "ghcr.io/immich-app/postgres:16", "homelab", "", [], "")
+    let homelab: Vec<LiveContainer> = [server, db]
+    assert stack_from_live("homelab", homelab).name == "Homelab"
+    assert stack_display_name("immich") == "Immich"
+    assert stack_display_name("infra") == "Infra"
+    assert stack_display_name("pulse") == "Pulse"
+    assert stack_display_name("sparkbox") == "Media Stack"
+    assert stack_display_name("media") == "Media Stack"
+    assert stack_display_name("sb-jellyfin") == "Jellyfin"
+    assert stack_display_name("sb-deunhealth") == "Deunhealth"
+    assert stack_from_live("media", fixture_containers()).name == "Media Stack"
+}
+
+test "immich-db sidecar displays as Immich Postgres" {
+    assert display_app_name("", "immich-db", "immich-db", "ghcr.io/immich-app/postgres:16") == "Immich Postgres"
+    assert display_app_name("", "immich_db", "db", "ghcr.io/immich-app/postgres:16") == "Immich Postgres"
+    assert resolve_app_description("", "immich", "Immich Postgres", "immich-db", "immich-db", "ghcr.io/immich-app/postgres:16", [], "Up 1 hour", "healthy") == "Immich database sidecar"
+}
+
+test "gluetun keeps builtin identity against the media bundle" {
+    provide { std.sys.Host } {
+    let catalog = load_catalog("catalog")
+    assert catalog_is_bundle(catalog.filter { a => a.id == "media" }[0])
+    assert resolve_app_description("", "gluetun", "Gluetun", "gluetun", "gluetun", "qmcgaw/gluetun:v3", catalog, "Up 1 hour", "healthy") == "VPN gateway and kill switch"
+    assert resolve_app_category("", "gluetun", "gluetun", "gluetun", "qmcgaw/gluetun:v3", catalog, true) == "network"
+    assert catalog_app_blurb(catalog, "gluetun", "gluetun", "gluetun", "qmcgaw/gluetun:v3") == ""
+    assert catalog_category_for(catalog, "gluetun", "gluetun", "gluetun", "qmcgaw/gluetun:v3") == ""
+    }
+}
+
+test "jellyfin stats parsers count playing streams and library totals" {
+    let sessions = "[{\"NowPlayingItem\":{\"Name\":\"Dune\"}},{\"NowPlayingItem\":null},{\"UserName\":\"idle\"}]"
+    assert parse_jellyfin_playing(sessions) == 1
+    let counts = parse_jellyfin_counts("{\"MovieCount\":42,\"SeriesCount\":12,\"EpisodeCount\":180}")
+    assert counts.0 == 42
+    assert counts.1 == 12
+    assert counts.2 == 180
+    assert jellyfin_summary(1, 42, 12) == "1 playing · 42 movies · 12 series"
+    assert parse_jellyfin_playing("not-json") == 0
+    assert jellyfin_auth_header("fixture-key") == "MediaBrowser Token=\"fixture-key\""
+}
+
+test "sonarr and radarr stats parsers read library queue and missing counts" {
+    assert parse_json_array_len("[{\"title\":\"A\"},{\"title\":\"B\"}]") == 2
+    assert parse_queue_count("{\"totalCount\":3,\"count\":3}") == 3
+    assert parse_wanted_missing("{\"page\":1,\"pageSize\":1,\"totalRecords\":7,\"records\":[]}") == 7
+    assert sonarr_summary(12, 3, 7) == "12 series · 3 queued · 7 missing"
+    assert radarr_summary(42, 1, 2) == "42 movies · 1 queued · 2 missing"
+    assert parse_queue_count("oops") == 0
+}
+
+test "prowlarr stats parsers count enabled indexers and grabs" {
+    assert parse_prowlarr_enabled("[{\"enable\":true},{\"enable\":false},{\"enable\":true}]") == 2
+    assert parse_prowlarr_grabs("{\"indexers\":[{\"numberOfGrabs\":4},{\"numberOfGrabs\":6}]}") == 10
+    assert prowlarr_summary(2, 10) == "2 indexers · 10 grabs"
+    assert parse_prowlarr_enabled("{}") == 0
+}
+
+test "qbittorrent stats parsers read speeds active torrents and sid cookie" {
+    let speeds = parse_qbit_speeds("{\"dl_info_speed\":2048,\"up_info_speed\":512}")
+    assert speeds.0 == 2048
+    assert speeds.1 == 512
+    assert parse_json_array_len("[{\"name\":\"a\"},{\"name\":\"b\"}]") == 2
+    assert parse_qbit_sid("SID=abc123; HttpOnly; path=/") == "SID=abc123"
+    assert parse_qbit_sid("QBT_SID_8080=live-sid; HttpOnly; path=/") == "QBT_SID_8080=live-sid"
+    assert parse_qbit_sid("HttpOnly; QBT_SID_8080=live-sid; path=/") == "QBT_SID_8080=live-sid"
+    assert parse_qbit_sid("foo=bar; path=/") == ""
+    assert qbit_login_ok(200, "Ok.")
+    assert qbit_login_ok(204, "")
+    assert !qbit_login_ok(200, "Fails.")
+    assert !qbit_login_ok(401, "")
+    assert stats_speed(512) == "512 B/s"
+    assert stats_speed(2048) == "2.0 KB/s"
+    assert qbittorrent_summary(2, "2.0 KB/s", "512 B/s") == "2 active · ↓ 2.0 KB/s · ↑ 512 B/s"
+}
+
+test "service stats stay unconfigured without credentials" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        assert !jellyfin_configured()
+        assert !sonarr_configured()
+        assert !radarr_configured()
+        assert !prowlarr_configured()
+        assert !qbittorrent_configured()
+        let reply = collect_service_stats()
+        assert reply.services.len() == 0
+        let store = Store.open()
+        assert store.service_stats_cached() is .None
+    }
+}
+
+test "service stats handlers fail closed when upstreams are unreachable" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let jelly = fetch_jellyfin_stats("http://127.0.0.1:1", "fixture-key")
+        assert !jelly.ok
+        assert jelly.summary.is_empty()
+        assert !jelly.summary.contains("fixture-key")
+        let sonarr = fetch_sonarr_stats("http://127.0.0.1:1", "fixture-key")
+        assert !sonarr.ok
+        assert sonarr.id == "sonarr"
+        let radarr = fetch_radarr_stats("http://127.0.0.1:1", "fixture-key")
+        assert !radarr.ok
+        assert radarr.id == "radarr"
+        let prowlarr = fetch_prowlarr_stats("http://127.0.0.1:1", "fixture-key")
+        assert !prowlarr.ok
+        assert prowlarr.id == "prowlarr"
+        let qbit = fetch_qbittorrent_stats("http://127.0.0.1:1", "admin", "fixture-pass")
+        assert !qbit.ok
+        assert qbit.summary.is_empty()
+        assert !qbit.summary.contains("fixture-pass")
+        let empty = fetch_jellyfin_stats("", "")
+        assert !empty.ok
+    }
+}
+
+priv fn cred_container(name: str, icon: str) -> ContainerRow {
+    ContainerRow {
+        id: name.clone()
+        name: name.clone()
+        state: "running"
+        status: "Up 1 hour"
+        image: ""
+        icon: icon.clone()
+        ports: ""
+        alert: ""
+        display: name.clone()
+        digest: ""
+        networks: ""
+        project: "infra"
+        service: name.clone()
+        via_vpn: false
+    }
+}
+
+priv fn cred_service(reply: CredentialsReply, id: str) -> CredService {
+    for svc in reply.services {
+        if svc.id == id { return svc.clone() }
+    }
+    CredService { id: id.clone(), name: id.clone(), url: "", icon: "", fields: [] }
+}
+
+priv fn cred_has_key(svc: CredService, key: str) -> bool {
+    for field in svc.fields {
+        if field.key == key { return true }
+    }
+    false
+}
+
+priv fn cred_field(svc: CredService, key: str) -> CredField {
+    for field in svc.fields {
+        if field.key == key { return field.clone() }
+    }
+    CredField { key: key.clone(), label: "", value: "", secret: false }
+}
+
+test "infra credentials stay scoped and mask service passwords" {
+    provide { std.sys.Host } {
+        let env = "NPM_ADMIN_EMAIL=ops@lab.arpa\nNPM_ADMIN_PORT=81\nFILEBROWSER_ADMIN_PW=fb-secret\nFILEBROWSER_PORT=8086\nPORTAINER_PORT=9000\nINITIAL_ADMIN_EMAIL=ops@lab.arpa\n"
+        let containers: Vec<ContainerRow> = []
+        containers.push(cred_container("filebrowser", "filebrowser"))
+        containers.push(cred_container("portainer", "portainer"))
+        containers.push(cred_container("npm", "npm"))
+        containers.push(cred_container("homepage", "homepage"))
+        let reply = credentials_from_env("infra", "Infra", "homepage", "", env, containers, "")
+        let filebrowser = cred_service(reply, "filebrowser")
+        let portainer = cred_service(reply, "portainer")
+        let npm = cred_service(reply, "npm")
+        let homepage = cred_service(reply, "homepage")
+        assert cred_has_key(filebrowser, "FILEBROWSER_ADMIN_PW")
+        assert !cred_has_key(filebrowser, "NPM_ADMIN_EMAIL")
+        assert !cred_has_key(filebrowser, "FILEBROWSER_PORT")
+        assert !cred_has_key(filebrowser, "PORTAINER_PORT")
+        let fb_pw = cred_field(filebrowser, "FILEBROWSER_ADMIN_PW")
+        assert fb_pw.secret
+        assert fb_pw.value == "fb-secret"
+        assert fb_pw.label == "Password"
+        let fb_user = cred_field(filebrowser, "USERNAME")
+        assert fb_user.value == "admin"
+        assert !fb_user.secret
+        assert cred_field(portainer, "USERNAME").value == "admin"
+        assert !cred_has_key(portainer, "FILEBROWSER_ADMIN_PW")
+        assert !cred_has_key(portainer, "NPM_ADMIN_EMAIL")
+        assert !cred_has_key(portainer, "PORTAINER_PORT")
+        assert cred_has_key(npm, "NPM_ADMIN_EMAIL")
+        assert cred_field(npm, "NPM_ADMIN_EMAIL").value == "ops@lab.arpa"
+        assert !cred_field(npm, "NPM_ADMIN_EMAIL").secret
+        assert !cred_has_key(npm, "NPM_ADMIN_PORT")
+        assert !cred_has_key(npm, "FILEBROWSER_ADMIN_PW")
+        assert !cred_has_key(homepage, "NPM_ADMIN_EMAIL")
+        assert !cred_has_key(homepage, "FILEBROWSER_ADMIN_PW")
+        assert !cred_has_key(homepage, "PORTAINER_PORT")
+        assert npm_login_identity("INITIAL_ADMIN_EMAIL=ops@lab.arpa\n", "") == "ops@lab.arpa" || !(std.sys.Env.var("PULSE_NPM_EMAIL") ?? "").trim().is_empty()
+        assert npm_login_identity("", "email: ops@lab.arpa\n") == "" || !(std.sys.Env.var("PULSE_NPM_EMAIL") ?? "").trim().is_empty()
+        let path = "/tmp/pulse-test-portainer-admin-password"
+        try { write_text(path, "  real-portainer-secret \n")? } catch { _ => assert false }
+        assert read_portainer_password_file(path) == "real-portainer-secret"
+        assert read_portainer_password_file("/tmp/pulse-missing-portainer-password").is_empty()
+        let configured = portainer_password_path()
+        if configured != path {
+            try { write_text(configured, "  real-portainer-secret \n")? } catch { _ => () }
+        }
+        assert configured == path || configured == "/host/portainer-admin-password"
+        if configured == path {
+            let portainer_only: Vec<ContainerRow> = []
+            portainer_only.push(cred_container("portainer", "portainer"))
+            let live = credentials_from_env("infra", "Infra", "portainer", "", env, portainer_only, "")
+            let pass = cred_field(cred_service(live, "portainer"), "PORTAINER_PASSWORD")
+            assert pass.secret
+            assert pass.value == "real-portainer-secret"
+            assert pass.label == "Password"
+        }
+    }
+}
+
+test "vpn env aliases and missing-key merge fill saved Gluetun values" {
+    let live = "VPN_SERVICE_PROVIDER=expressvpn\nVPN_TYPE=wireguard\nSERVER_COUNTRY=Canada\nVPN_USER=fixture-user\nVPN_PASSWORD=fixture-demo-pass-01\nWIREGUARD_PRIVATE_KEY=fixture-demo-wg-key-01\nWIREGUARD_ADDRESSES=10.2.0.2/32\n"
+    let cfg = vpn_config_from_env(live, false)
+    assert cfg.provider == "expressvpn"
+    assert cfg.vpn_type == "wireguard"
+    assert cfg.server_countries == "Canada"
+    assert cfg.openvpn_user == "fixture-user"
+    assert cfg.openvpn_password_set
+    assert cfg.wireguard_private_key_set
+    assert cfg.wireguard_addresses == "10.2.0.2/32"
+    let merged = merge_missing_env("SERVER_COUNTRIES=USA\n", live)
+    assert merged.contains("SERVER_COUNTRIES=USA")
+    assert merged.contains("VPN_USER=fixture-user")
+    assert env_get_first(merged, ["OPENVPN_USER", "VPN_USER"]) == "fixture-user"
+    let filled = merge_missing_env("SERVER_COUNTRIES=\nOPENVPN_USER=\n", live)
+    assert env_get(filled, "SERVER_COUNTRIES").is_empty()
+    assert env_get_first(filled, ["SERVER_COUNTRIES", "SERVER_COUNTRY"]) == "Canada"
+    assert env_get_first(filled, ["OPENVPN_USER", "VPN_USER"]) == "fixture-user"
+}
+
+test "compose VPN routing rewrites one service and refuses Gluetun or published ports" {
+    let src = "services:\n  qbittorrent:\n    image: qbit\n    ports:\n      - \"8089:8089\"\n    networks:\n      - pulse\n  gluetun:\n    image: glu\n"
+    match set_compose_service_vpn(src, "gluetun", true) {
+        .Ok(_) => assert false
+        .Err(e) => assert e.contains("gateway")
+    }
+    match set_compose_service_vpn(src, "qbittorrent", true) {
+        .Ok(_) => assert false
+        .Err(e) => assert e.contains("ports")
+    }
+    let plain = "services:\n  jellyfin:\n    image: jelly\n    networks:\n      - pulse\n  seerr:\n    image: seerr\n    networks:\n      - pulse\n"
+    let next = match set_compose_service_vpn(plain, "jellyfin", true) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    assert next.contains("network_mode: \"service:gluetun\"")
+    assert compose_service_via_vpn(next, "jellyfin")
+    assert !compose_service_via_vpn(next, "seerr")
+    assert next.contains("  seerr:\n")
+    let back = match set_compose_service_vpn(next, "jellyfin", false) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    assert !compose_service_via_vpn(back, "jellyfin")
+    assert back.contains("      - pulse")
+}
+
+priv fn inspect_fixture(id: str, name: str, mode: str, networks_json: str) -> str {
+    "{\"Id\":\"$id\",\"Name\":\"/$name\",\"HostConfig\":{\"NetworkMode\":\"$mode\"},\"NetworkSettings\":{\"Networks\":$networks_json}}"
+}
+
+priv fn live_from_inspect(body: str, name: str, service: str) -> LiveContainer {
+    LiveContainer {
+        id: ""
+        name: name.clone()
+        state: "running"
+        status: "Up 1 hour"
+        image: ""
+        stack: "media"
+        service: service.clone()
+        ports: ""
+        labels: []
+        digest: ""
+        networks: inspect_networks(body)
+        network_mode: inspect_network_mode(body)
+    }
+}
+
+test "inspect NetworkMode container ids resolve to Gluetun" {
+    let glue_id = "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00"
+    let glue_json = inspect_fixture(glue_id, "gluetun", "bridge", "{\"bridge\":{}}")
+    let full_json = inspect_fixture("c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00", "qbittorrent", "container:$glue_id", "{}")
+    let short_json = inspect_fixture("d00df00dd00df00dd00df00dd00df00dd00df00dd00df00dd00df00dd00df00d", "sabnzbd", "container:${glue_id[0..12]}", "{}")
+    let named_json = inspect_fixture("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "sonarr", "container:gluetun", "{}")
+    let service_json = inspect_fixture("abababababababababababababababababababababababababababababababab", "radarr", "service:gluetun", "{}")
+    let bridge_json = inspect_fixture("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "jellyfin", "bridge", "{\"bridge\":{}}")
+    assert inspect_network_mode(full_json) == "container:$glue_id"
+    assert inspect_networks(full_json).is_empty()
+    assert inspect_network_mode(bridge_json) == "bridge"
+    assert inspect_networks(bridge_json) == "bridge"
+    let glue = live_from_inspect(glue_json, "gluetun", "gluetun")
+    glue.id = glue_id.clone()
+    let qbit = live_from_inspect(full_json, "qbittorrent", "qbittorrent")
+    let sab = live_from_inspect(short_json, "sabnzbd", "sabnzbd")
+    let sonarr = live_from_inspect(named_json, "sonarr", "sonarr")
+    let radarr = live_from_inspect(service_json, "radarr", "radarr")
+    let jelly = live_from_inspect(bridge_json, "jellyfin", "jellyfin")
+    let peers: Vec<LiveContainer> = [glue.clone(), qbit.clone(), sab.clone(), sonarr.clone(), radarr.clone(), jelly.clone()]
+    assert !container_via_vpn(glue, peers)
+    assert container_via_vpn(qbit, peers)
+    assert container_via_vpn(sab, peers)
+    assert container_via_vpn(sonarr, peers)
+    assert container_via_vpn(radarr, peers)
+    assert !container_via_vpn(jelly, peers)
+    assert container_networks_label(qbit, true) == "via gluetun"
+    assert container_networks_label(jelly, false) == "bridge"
+    let stack = stack_from_live("media", peers)
+    let qbit_row = stack.containers.filter { c => c.service == "qbittorrent" }
+    assert qbit_row.len() == 1
+    assert qbit_row[0].via_vpn
+    assert qbit_row[0].networks == "via gluetun"
+    let jelly_row = stack.containers.filter { c => c.service == "jellyfin" }
+    assert jelly_row.len() == 1
+    assert !jelly_row[0].via_vpn
+}

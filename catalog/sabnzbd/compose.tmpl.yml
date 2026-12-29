@@ -1,0 +1,22 @@
+services:
+  sabnzbd:
+    image: lscr.io/linuxserver/sabnzbd:5.2.0
+    container_name: sabnzbd
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+    volumes:
+      - ${DATA_ROOT}/sabnzbd:/config
+      - ${MEDIA_ROOT}:/media
+    labels:
+      pulse.enable: "true"
+      pulse.name: "SABnzbd"
+      pulse.category: "download"
+      pulse.description: "Usenet client behind Gluetun"
+      pulse.vpn: "true"
+      pulse.url: "https://${SUBDOMAIN}.${BASE_DOMAIN}"
+      caddy: ${SUBDOMAIN}.${BASE_DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 8186}}"

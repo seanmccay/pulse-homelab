@@ -1,0 +1,117 @@
+namespace pulse
+
+priv fn meminfo_kb(text: str, key: str) -> u64 {
+    for line in text.lines() {
+        if line.starts_with(key) {
+            let parts = line.split(" ")
+            for p in parts {
+                let n = std.num.parse_u64(p.trim()) ?? 0
+                if n > 0 { return n * 1024 }
+            }
+        }
+    }
+    0
+}
+
+priv fn cpu_ticks(text: str) -> (u64, u64) {
+    for line in text.lines() {
+        if line.starts_with("cpu ") {
+            let parts = line.split(" ")
+            let nums: Vec<u64> = []
+            for p in parts {
+                let t = p.trim()
+                if !t.is_empty() && t != "cpu" {
+                    nums.push(std.num.parse_u64(t) ?? 0)
+                }
+            }
+            let mut_idle = if nums.len() > 3 { nums[3] } else { 0 }
+            let mut_total: u64 = 0
+            for n in nums { mut_total += n }
+            return (mut_idle, mut_total)
+        }
+    }
+    (0, 0)
+}
+
+priv fn df_stat(path: str) -> DiskStat needs { std.sys.Process } {
+    let cmd = std.sys.command("df")
+    std.sys.arg(mut cmd, "-B1")
+    std.sys.arg(mut cmd, "--output=used,size")
+    std.sys.arg(mut cmd, path)
+    let out = std.sys.Process.run_status(cmd) ?? std.sys.Output { status: .Unknown, stdout: "", stderr: "" }
+    let lines = out.stdout.lines()
+    if lines.len() >= 2 {
+        let cols = lines[1].split(" ")
+        let nums: Vec<u64> = []
+        for c in cols {
+            let t = c.trim()
+            if !t.is_empty() { nums.push(std.num.parse_u64(t) ?? 0) }
+        }
+        if nums.len() >= 2 {
+            return DiskStat { path: path.clone(), used: nums[0], total: nums[1] }
+        }
+    }
+    DiskStat { path: path.clone(), used: 0, total: 0 }
+}
+
+priv fn hostname_from_file(path: str) -> str needs { std.sys.Fs } {
+    let text = read_text_opt(path).trim()
+    if text.is_empty() { return "" }
+    let lines = text.lines()
+    if lines.is_empty() { return text }
+    lines[0].trim()
+}
+
+pub fn pick_host_name(override: str, mounted: str, local: str) -> str {
+    let a = override.trim()
+    if !a.is_empty() { return a }
+    let b = mounted.trim()
+    if !b.is_empty() { return b }
+    let c = local.trim()
+    if !c.is_empty() { return c }
+    "homelab"
+}
+
+priv fn mounted_host_name(cfg: Config) -> str needs { std.sys.Fs } {
+    if !cfg.host_root.is_empty() {
+        let from_root = hostname_from_file(join2(cfg.host_root, "etc/hostname"))
+        if !from_root.is_empty() { return from_root }
+    }
+    hostname_from_file("/host/etc/hostname")
+}
+
+priv fn runtime_host_name() -> str needs { std.sys.Env } {
+    let name = std.sys.Env.hostname() ?? ""
+    name.trim()
+}
+
+pub fn host_display_name(cfg: Config) -> str needs { std.sys.Env, std.sys.Fs } {
+    let override = (std.sys.Env.var("PULSE_HOST_NAME") ?? "").trim()
+    pick_host_name(override, mounted_host_name(cfg), runtime_host_name())
+}
+
+pub fn read_stats(cfg: Config) -> StatsReply needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let host = host_display_name(cfg)
+    let proc_dir = if cfg.host_root.is_empty() { "/proc" } else { join2(cfg.host_root, "proc") }
+    let mem = read_text_opt(join2(proc_dir, "meminfo"))
+    let total = meminfo_kb(mem, "MemTotal:")
+    let avail = meminfo_kb(mem, "MemAvailable:")
+    let used = if total > avail { total - avail } else { 0 }
+    let stat1 = cpu_ticks(read_text_opt(join2(proc_dir, "stat")))
+    std.time.sleep(std.time.millis(120))
+    let stat2 = cpu_ticks(read_text_opt(join2(proc_dir, "stat")))
+    let idle_d = if stat2.0 > stat1.0 { stat2.0 - stat1.0 } else { 0 }
+    let tot_d = if stat2.1 > stat1.1 { stat2.1 - stat1.1 } else { 0 }
+    let busy = if tot_d > idle_d { tot_d - idle_d } else { 0 }
+    let cpu = if tot_d == 0 { 0 } else { (busy * 100) / tot_d }
+    let root_disk = if cfg.host_root.is_empty() { "/" } else { cfg.host_root.clone() }
+    let disks: Vec<DiskStat> = [df_stat(root_disk)]
+    if file_exists(cfg.media_root) { disks.push(df_stat(cfg.media_root)) }
+    StatsReply {
+        cpu_pct: cpu
+        mem_used: used
+        mem_total: total
+        disks
+        host
+    }
+}

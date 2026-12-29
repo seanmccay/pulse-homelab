@@ -1,0 +1,294 @@
+namespace pulse
+
+priv fn readonly_block(cfg: Config) -> Option<http.Response> {
+    if cfg.readonly { .Some(json_err(403, "readonly", "Pulse is in read-only mode")) } else { .None }
+}
+
+priv fn mime_of(path: str) -> str {
+    if path.ends_with(".js") { "text/javascript; charset=utf-8" }
+    else if path.ends_with(".css") { "text/css; charset=utf-8" }
+    else if path.ends_with(".wasm") { "application/wasm" }
+    else if path.ends_with(".html") { "text/html; charset=utf-8" }
+    else if path.ends_with(".svg") { "image/svg+xml" }
+    else if path.ends_with(".png") { "image/png" }
+    else if path.ends_with(".json") { "application/json; charset=utf-8" }
+    else if path.ends_with(".wgsl") { "text/plain; charset=utf-8" }
+    else { "application/octet-stream" }
+}
+
+priv fn serve_file(cfg: Config, rel: str) -> http.Response needs { std.sys.Fs } {
+    let clean = if rel.starts_with("/") { rel[1..rel.len()].clone() } else { rel.clone() }
+    if clean.contains("..") { return json_err(400, "bad_path", "invalid path") }
+    let path = if clean.is_empty() || clean == "index.html" { join2(cfg.web_dir, "index.html") } else { join2(cfg.web_dir, clean) }
+    try {
+        let bytes = std.sys.Fs.read(path)?
+        http.Response.bytes(200, bytes).with_content_type(mime_of(path))
+    } catch { _ => json_err(404, "not_found", "file not found") }
+}
+
+priv fn serve_icon(cfg: Config, file: str) -> http.Response needs { std.sys.Fs } {
+    if file.contains("..") || file.contains("/") || file.contains("\\") { return json_err(400, "bad_path", "invalid path") }
+    if !file.ends_with(".png") { return json_err(404, "not_found", "file not found") }
+    let path = join2(join2(cfg.web_dir, "icons"), file)
+    try {
+        let bytes = std.sys.Fs.read(path)?
+        http.Response.bytes(200, bytes).with_content_type("image/png").with_header("Cache-Control", "public, max-age=86400")
+    } catch { _ => json_err(404, "not_found", "file not found") }
+}
+
+priv fn body_text(req: http.Request) -> str {
+    bytes_str(req.body_bytes())
+}
+
+priv fn request_origin(req: http.Request, cfg: Config) -> str {
+    let host = req.header("Host") ?? ""
+    if host.is_empty() { "http://127.0.0.1:${cfg.port}" } else { "http://$host" }
+}
+
+priv fn deploy_token_of(req: http.Request) -> str {
+    if req.bearer() is .Some(tok) { return tok }
+    let header = req.header("Authorization") ?? ""
+    if header.starts_with("Bearer ") && header.len() > 7 { return header[7..header.len()].trim() }
+    ""
+}
+
+priv fn deploy_same_origin(req: http.Request) -> bool {
+    let origin = req.header("Origin") ?? ""
+    let host = req.header("Host") ?? ""
+    if origin.is_empty() || host.is_empty() { return false }
+    origin == "http://$host" || origin == "https://$host"
+}
+
+layer App.Pulse(store: std.sync.Shared<std.sync.Mutex<Store>>): http.App needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/health", 0)?
+        b.add(.Get, "/api/apps", 30)?
+        b.add(.Post, "/api/apps", 31)?
+        b.add(.Patch, "/api/apps/{slug}", 32)?
+        b.add(.Put, "/api/apps/{slug}/domain", 39)?
+        b.add(.Delete, "/api/apps/{slug}", 33)?
+        b.add(.Post, "/api/apps/{slug}/deploy", 34)?
+        b.add(.Post, "/api/apps/{slug}/rollback", 35)?
+        b.add(.Post, "/api/apps/{slug}/action", 36)?
+        b.add(.Post, "/api/apps/{slug}/rotate-token", 37)?
+        b.add(.Get, "/api/apps/{slug}/logs", 38)?
+        b.add(.Get, "/api/overview", 22)?
+        b.add(.Get, "/api/service-stats", 40)?
+        b.add(.Get, "/api/stacks", 2)?
+        b.add(.Post, "/api/stacks/{id}/action", 3)?
+        b.add(.Get, "/api/stacks/{id}/config", 4)?
+        b.add(.Put, "/api/stacks/{id}/config", 5)?
+        b.add(.Get, "/api/catalog", 6)?
+        b.add(.Post, "/api/catalog/{id}/install", 7)?
+        b.add(.Post, "/api/catalog/install", 21)?
+        b.add(.Delete, "/api/stacks/{id}", 8)?
+        b.add(.Get, "/api/containers/{id}/logs", 9)?
+        b.add(.Get, "/api/system/stats", 10)?
+        b.add(.Get, "/api/vpn/status", 11)?
+        b.add(.Get, "/api/events", 12)?
+        b.add(.Get, "/api/vpn/config", 15)?
+        b.add(.Put, "/api/vpn/config", 16)?
+        b.add(.Post, "/api/vpn/restart", 17)?
+        b.add(.Get, "/api/vpn/secrets", 42)?
+        b.add(.Post, "/api/stacks/{id}/service-vpn", 41)?
+        b.add(.Get, "/api/stacks/{id}/credentials", 18)?
+        b.add(.Get, "/api/credentials", 19)?
+        b.add(.Get, "/", 13)?
+        b.add(.Get, "/icons/{file}", 20)?
+        b.add(.Get, "/{file}", 14)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        match req.route_id {
+            0 => std.sync.Shared.with_mutex(store, { s =>
+                json_ok(Health { ok: true, mode: s.cfg.mode.clone(), readonly: s.cfg.readonly, version: "0.1.0" })
+            })
+            22 => std.sync.Shared.with_mutex(store, { s => json_ok(s.overview()) })
+            40 => {
+                let cached = std.sync.Shared.with_mutex(store, { s => s.service_stats_cached() })
+                if cached is .Some(reply) {
+                    json_ok(reply)
+                } else {
+                    let reply = collect_service_stats()
+                    std.sync.Shared.with_mutex(store, { mut s => s.service_stats_store(reply.clone()) })
+                    json_ok(reply)
+                }
+            }
+            30 => std.sync.Shared.with_mutex(store, { s => json_ok(s.hosted_origin_reply(request_origin(req, s.cfg))) })
+            31 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let body = try { req.json<HostedAppCreate>()? } catch { _ => HostedAppCreate {} }
+                match s.hosted_create(body, request_origin(req, s.cfg)) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "create_failed", e)
+                }
+            })
+            32 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let slug = req.param(0) ?? ""
+                let body = try { req.json<HostedAppWrite>()? } catch { _ => HostedAppWrite {} }
+                match s.hosted_patch(slug, body, request_origin(req, s.cfg)) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "update_failed", e)
+                }
+            })
+            39 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let slug = req.param(0) ?? ""
+                let body = try { req.json<HostedDomainWrite>()? } catch { _ => HostedDomainWrite {} }
+                match s.hosted_set_domain(slug, body.domain, request_origin(req, s.cfg)) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "domain_failed", e)
+                }
+            })
+            33 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let slug = req.param(0) ?? ""
+                match s.hosted_delete(slug) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "delete_failed", e)
+                }
+            })
+            34 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let slug = req.param(0) ?? ""
+                let token = deploy_token_of(req)
+                if !token.is_empty() {
+                    if !s.hosted_token_ok(slug, token) { return json_err(401, "unauthorized", "invalid deploy token") }
+                } else if !deploy_same_origin(req) {
+                    return json_err(401, "unauthorized", "deploy token required")
+                }
+                let body = try { req.json<HostedDeployWrite>()? } catch { _ => HostedDeployWrite {} }
+                match s.hosted_deploy(slug, body) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "deploy_failed", e)
+                }
+            })
+            35 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let slug = req.param(0) ?? ""
+                let body = try { req.json<HostedRollbackWrite>()? } catch { _ => HostedRollbackWrite {} }
+                match s.hosted_rollback(slug, body.release_id) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "rollback_failed", e)
+                }
+            })
+            36 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let slug = req.param(0) ?? ""
+                let action = try { req.json<ActionWrite>()?.action } catch { _ => "" }
+                match s.hosted_action(slug, action) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "action_failed", e)
+                }
+            })
+            37 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let slug = req.param(0) ?? ""
+                match s.hosted_rotate(slug, request_origin(req, s.cfg)) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "rotate_failed", e)
+                }
+            })
+            38 => std.sync.Shared.with_mutex(store, { s =>
+                let slug = req.param(0) ?? ""
+                let kind = query_value(query_of(req), "kind")
+                json_ok(s.hosted_logs(slug, if kind == "build" { "build" } else { "runtime" }))
+            })
+            2 => std.sync.Shared.with_mutex(store, { s => json_ok(s.stacks()) })
+            3 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let id = req.param(0) ?? ""
+                let action = try { req.json<ActionWrite>()?.action } catch { _ => "" }
+                match s.action(id, action) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "action_failed", e)
+                }
+            })
+            4 => std.sync.Shared.with_mutex(store, { s =>
+                let id = req.param(0) ?? ""
+                if s.config_get(id) is .Some(cfg) { json_ok(cfg) } else { json_err(404, "not_found", "stack not found") }
+            })
+            5 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let id = req.param(0) ?? ""
+                let body = try { req.json<ConfigWrite>()? } catch { _ => ConfigWrite { compose: "", env: "" } }
+                match s.config_put(id, body) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "config_failed", e)
+                }
+            })
+            6 => std.sync.Shared.with_mutex(store, { s =>
+                let q = query_of(req)
+                json_ok(s.catalog(query_value(q, "category"), query_value(q, "q")))
+            })
+            7 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let id = req.param(0) ?? ""
+                let body = try { req.json<InstallWrite>()? } catch { _ => InstallWrite {} }
+                match s.install(id, body) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "install_failed", e)
+                }
+            })
+            21 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let body = try { req.json<InstallBatchWrite>()? } catch { _ => InstallBatchWrite {} }
+                if body.ids.is_empty() { return json_err(400, "install_failed", "no catalog modules selected") }
+                json_ok(s.install_batch(body))
+            })
+            8 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let id = req.param(0) ?? ""
+                match s.remove(id) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "delete_failed", e)
+                }
+            })
+            9 => std.sync.Shared.with_mutex(store, { s =>
+                json_ok(s.logs(req.param(0) ?? ""))
+            })
+            10 => std.sync.Shared.with_mutex(store, { s => json_ok(read_stats(s.cfg)) })
+            11 => std.sync.Shared.with_mutex(store, { s => json_ok(s.vpn()) })
+            12 => std.sync.Shared.with_mutex(store, { s =>
+                http.Response.ok(s.events_text()).with_content_type("text/event-stream")
+            })
+            13 => std.sync.Shared.with_mutex(store, { s => serve_file(s.cfg, "index.html") })
+            14 => std.sync.Shared.with_mutex(store, { s => serve_file(s.cfg, req.param(0) ?? "") })
+            20 => std.sync.Shared.with_mutex(store, { s => serve_icon(s.cfg, req.param(0) ?? "") })
+            15 => std.sync.Shared.with_mutex(store, { s => json_ok(s.vpn_config()) })
+            16 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let body = try { req.json<VpnConfigWrite>()? } catch { _ => VpnConfigWrite {} }
+                match s.vpn_config_put(body) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "vpn_config_failed", e)
+                }
+            })
+            17 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                match s.vpn_restart() {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "vpn_restart_failed", e)
+                }
+            })
+            42 => std.sync.Shared.with_mutex(store, { s => json_ok(s.vpn_secrets()) })
+            41 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let id = req.param(0) ?? ""
+                let body = try { req.json<ServiceVpnWrite>()? } catch { _ => ServiceVpnWrite {} }
+                match s.service_vpn_put(id, body) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "service_vpn_failed", e)
+                }
+            })
+            18 => std.sync.Shared.with_mutex(store, { s =>
+                let id = req.param(0) ?? ""
+                if s.credentials(id) is .Some(creds) { json_ok(creds) } else { json_err(404, "not_found", "stack not found") }
+            })
+            19 => std.sync.Shared.with_mutex(store, { s => json_ok(s.credentials_all()) })
+            _ => json_err(404, "not_found", "route not found")
+        }
+    }
+}

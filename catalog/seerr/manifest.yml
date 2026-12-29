@@ -1,0 +1,10 @@
+id: seerr
+name: Seerr
+category: media
+source: phase0
+description: Request manager for the media stack
+vpn: false
+port: 5055
+subdomain: seerr
+homepage: https://seerr.dev/
+github: https://github.com/seerr-team/seerr

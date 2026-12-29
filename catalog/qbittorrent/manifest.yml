@@ -1,0 +1,10 @@
+id: qbittorrent
+name: qBittorrent
+category: download
+source: phase0
+description: Torrent client behind Gluetun
+vpn: true
+port: 8089
+subdomain: qbittorrent
+homepage: https://www.qbittorrent.org/
+github: https://github.com/qbittorrent/qBittorrent

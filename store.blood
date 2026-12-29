@@ -1,0 +1,1003 @@
+namespace pulse
+
+pub fn Store.open() -> Store needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let cfg = Config.load()
+    let mock = if cfg.mode == "mock" { mock_seed() } else { [] }
+    let live = if cfg.mode == "fixture" { fixture_containers() } else { [] }
+    let vpn_env = if cfg.mode == "mock" || cfg.mode == "fixture" { default_vpn_env() } else { read_text_opt(cfg.vpn_env) }
+    let hosted = hosted_load(cfg)
+    Store { cfg, mock, live, events: [], seq: 0, vpn_env, hosted, service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0 }
+}
+
+priv fn store_containers(store: Store) -> Vec<LiveContainer> needs { std.sys.Unix, std.sys.Net } {
+    if store.cfg.mode == "fixture" { store.live.clone() } else { docker_list(store.cfg.docker_sock) }
+}
+
+priv fn row_from_live(c: LiveContainer, containers: Vec<LiveContainer>) -> ContainerRow {
+    let via_vpn = container_via_vpn(c, containers)
+    ContainerRow {
+        id: c.id.clone()
+        name: c.name.clone()
+        state: c.state.clone()
+        status: c.status.clone()
+        image: c.image.clone()
+        icon: resolve_app_icon(c.name, c.service, c.image)
+        ports: c.ports.clone()
+        alert: container_alert(c.state, c.status)
+        display: display_app_name(label_name(c.labels, ""), c.name, c.service, c.image)
+        digest: if c.digest.is_empty() { image_digest_of(c.image) } else { c.digest.clone() }
+        networks: container_networks_label(c, via_vpn)
+        project: label_get(c.labels, "com.docker.compose.project")
+        service: if c.service.is_empty() { c.name.clone() } else { c.service.clone() }
+        via_vpn
+    }
+}
+
+priv fn note(mut store: Store, kind: str, message: str) {
+    store.seq += 1
+    store.events.push(EventReply { kind: kind.clone(), message: message.clone(), at: store.seq })
+    if store.events.len() > 64 { store.events = store.events.slice(store.events.len() - 64, store.events.len()) }
+}
+
+priv fn stack_dir(cfg: Config, id: str) -> str {
+    join2(cfg.stacks_dir, id)
+}
+
+priv fn health_of(state: str) -> str {
+    if state == "running" { "healthy" } else if state == "exited" || state == "stopped" { "stopped" } else { state.clone() }
+}
+
+priv fn mock_apps(store: Store, catalog_n: u64) -> AppsReply {
+    let apps: Vec<AppRow> = []
+    let healthy: u64 = 0
+    let vpn_apps: u64 = 0
+    for s in store.mock {
+        apps.push(AppRow {
+            id: s.id.clone()
+            name: s.name.clone()
+            category: canon_category(s.category)
+            description: s.description.clone()
+            vpn: s.vpn
+            url: s.url.clone()
+            route: s.route.clone()
+            health: health_of(s.state)
+            stack: s.id.clone()
+            cpu: if s.state == "running" { "4%" } else { "0%" }
+            mem: if s.state == "running" { "512 MiB" } else { "0" }
+            discovered: false
+            icon: resolve_app_icon(s.id, s.id, if s.containers.is_empty() { "" } else { s.containers[0].image.clone() })
+            image: if s.containers.is_empty() { "" } else { s.containers[0].image.clone() }
+        })
+        if s.state == "running" { healthy += 1 }
+        if s.vpn { vpn_apps += 1 }
+    }
+    AppsReply { apps, healthy, vpn_apps, catalog: catalog_n }
+}
+
+priv fn headless_token(raw: str) -> bool {
+    let t = canon_token(raw)
+    if t.is_empty() { return false }
+    t == "gluetun" || t == "deunhealth" || t == "byparr" || t == "postgres" || t == "postgresql" || t == "redis" || t == "mariadb" || t == "mysql" || t.ends_with("-db") || t.ends_with("-ml") || t.contains("immich-db") || t.contains("immich-redis") || t.contains("immich-ml") || t.contains("immich-postgres") || t.contains("machine-learning") || t.contains("mariadb") || t.contains("mysql")
+}
+
+pub fn container_has_web_ui(c: LiveContainer) -> bool {
+    let icon = resolve_app_icon(c.name, c.service, c.image)
+    if icon == "gluetun" || icon == "deunhealth" || icon == "byparr" || icon == "postgresql" || icon == "redis" { return false }
+    if headless_token(c.name) || headless_token(c.service) || headless_token(image_repo_name(c.image)) { return false }
+    true
+}
+
+priv fn preferred_priv_port(icon: str) -> u64 {
+    if icon == "qbittorrent" { return 8080 }
+    if icon == "sabnzbd" { return 8081 }
+    if icon == "sonarr" { return 8989 }
+    if icon == "radarr" { return 7878 }
+    if icon == "prowlarr" { return 9696 }
+    if icon == "seerr" { return 5055 }
+    if icon == "jellyfin" { return 8096 }
+    if icon == "immich" { return 2283 }
+    if icon == "pulse" { return 8080 }
+    if icon == "npm" { return 81 }
+    if icon == "portainer" { return 9000 }
+    if icon == "homepage" { return 3000 }
+    if icon == "plex" { return 32400 }
+    if icon == "pihole" { return 80 }
+    if icon == "filebrowser" { return 8080 }
+    0
+}
+
+priv fn pick_host_port(ports: str, icon: str, strict: bool) -> u64 {
+    if icon == "npm" {
+        let admin = npm_admin_host_port(ports)
+        if admin > 0 { return admin }
+        if strict { return 0 }
+    }
+    if icon == "sabnzbd" {
+        let a = host_port_for_priv(ports, 8081)
+        if a > 0 { return a }
+        let b = host_port_for_priv(ports, 8080)
+        if b > 0 { return b }
+        if strict { return 0 }
+    }
+    let want = preferred_priv_port(icon)
+    if want > 0 {
+        let hit = host_port_for_priv(ports, want)
+        if hit > 0 { return hit }
+        if strict { return 0 }
+    }
+    first_published_tcp_host(ports)
+}
+
+pub fn find_network_peer(containers: Vec<LiveContainer>, peer: str) -> Option<LiveContainer> {
+    let want = canon_token(peer)
+    if want.is_empty() { return .None }
+    for c in containers {
+        if peer.len() >= 12 && (c.id == peer || c.id.starts_with(peer)) { return .Some(c.clone()) }
+        if canon_token(c.name) == want || canon_token(c.service) == want { return .Some(c.clone()) }
+        if strip_app_affixes(c.name) == want || strip_app_affixes(c.service) == want { return .Some(c.clone()) }
+    }
+    .None
+}
+
+pub fn live_host_port(c: LiveContainer, containers: Vec<LiveContainer>) -> u64 {
+    let icon = resolve_app_icon(c.name, c.service, c.image)
+    let own = pick_host_port(c.ports, icon, false)
+    if own > 0 { return own }
+    let peer_id = network_mode_peer(c.network_mode)
+    if peer_id.is_empty() { return 0 }
+    let .Some(peer) = find_network_peer(containers, peer_id) else { return 0 }
+    pick_host_port(peer.ports, icon, true)
+}
+
+priv fn pulse_prefers_localhost(route: str) -> bool {
+    let r = lower_ascii(route.trim())
+    if r.is_empty() { return true }
+    if r.ends_with(".lab.arpa") || r.ends_with(".local") { return true }
+    if r == "localhost" || r.starts_with("localhost:") { return true }
+    if r == "127.0.0.1" || r.starts_with("127.0.0.1:") { return true }
+    !r.contains(".")
+}
+
+pub fn live_open_url(c: LiveContainer, containers: Vec<LiveContainer>) -> str {
+    let url_l = label_get(c.labels, "pulse.url")
+    if !url_l.is_empty() { return url_l }
+    let route = label_get(c.labels, "caddy")
+    let icon = resolve_app_icon(c.name, c.service, c.image)
+    let host = live_host_port(c, containers)
+    let local = if host > 0 { "http://127.0.0.1:$host" } else { "" }
+    if icon == "pulse" && !local.is_empty() && pulse_prefers_localhost(route) { return local }
+    if !route.is_empty() { return "https://$route" }
+    if !container_has_web_ui(c) { return "" }
+    local
+}
+
+priv fn capitalize_word(w: str) -> str {
+    if w.is_empty() { return "" }
+    let c = w.byte(0)
+    let out: str = ""
+    if c >= 'a' && c <= 'z' { out.push(bytes_str([c - 32])) } else { out.push(bytes_str([c])) }
+    if w.len() > 1 { out.push(w[1..w.len()].clone()) }
+    out
+}
+
+priv fn title_case_stack_id(id: str) -> str {
+    let src = canon_token(id)
+    let out: str = ""
+    for part in src.split("-") {
+        let w = part.trim()
+        if w.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(capitalize_word(w))
+    }
+    if out.is_empty() { id.clone() } else { out }
+}
+
+pub fn stack_display_name(id: str) -> str {
+    if id == "sparkbox" || id == "media" { return "Media Stack" }
+    if id == "sb-dashboard" || id == "dashboard" { return "Dashboard" }
+    let icon = resolve_app_icon(id, id, "")
+    if known_app_icon(icon) {
+        let pretty = pretty_app_name(icon)
+        if !pretty.is_empty() && pretty != "Container" { return pretty }
+    }
+    title_case_stack_id(id)
+}
+
+priv fn live_app_from(c: LiveContainer, discovered: bool, catalog: Vec<CatalogApp>, containers: Vec<LiveContainer>) -> AppRow {
+    let vpn = container_via_vpn(c, containers)
+    let route = label_get(c.labels, "caddy")
+    let url = live_open_url(c, containers)
+    let cat = label_get(c.labels, "pulse.category")
+    let desc = label_get(c.labels, "pulse.description")
+    let icon = resolve_app_icon(c.name, c.service, c.image)
+    let label = label_name(c.labels, "")
+    let name = display_app_name(label, c.name, c.service, c.image)
+    AppRow {
+        id: c.name.clone()
+        name: name.clone()
+        category: resolve_app_category(cat, icon, c.name, c.service, c.image, catalog, discovered)
+        description: resolve_app_description(desc, icon, name, c.name, c.service, c.image, catalog, c.status, health_of(c.state))
+        vpn
+        url
+        route: if route.is_empty() { c.name.clone() } else { route }
+        health: health_of(c.state)
+        stack: if c.stack.is_empty() { c.name.clone() } else { c.stack.clone() }
+        cpu: "—"
+        mem: c.status.clone()
+        discovered
+        icon
+        image: c.image.clone()
+    }
+}
+
+priv fn live_apps(store: Store, catalog: Vec<CatalogApp>) -> AppsReply needs { std.sys.Unix, std.sys.Net } {
+    let containers = store_containers(store)
+    let apps: Vec<AppRow> = []
+    let healthy: u64 = 0
+    let vpn_apps: u64 = 0
+    for c in containers {
+        if hosted_is_pulse_app(c.labels) { continue }
+        if label_enabled(c.labels) {
+            let row = live_app_from(c, false, catalog, containers)
+            if c.state == "running" { healthy += 1 }
+            if row.vpn { vpn_apps += 1 }
+            apps.push(row)
+        }
+    }
+    for c in containers {
+        if hosted_is_pulse_app(c.labels) { continue }
+        if !label_enabled(c.labels) {
+            let row = live_app_from(c, true, catalog, containers)
+            if c.state == "running" { healthy += 1 }
+            if row.vpn { vpn_apps += 1 }
+            apps.push(row)
+        }
+    }
+    AppsReply { apps, healthy, vpn_apps, catalog: catalog.len() }
+}
+
+priv fn append_hosted_apps(reply: AppsReply, store: Store) -> AppsReply needs { std.sys.Env } {
+    let apps = reply.apps.clone()
+    let healthy = reply.healthy
+    for row in hosted_launcher_rows(store) {
+        if row.health == "healthy" || row.health == "running" { healthy += 1 }
+        apps.push(row.clone())
+    }
+    AppsReply { apps, healthy, vpn_apps: reply.vpn_apps, catalog: reply.catalog }
+}
+
+pub fn Store.apps(store: Store) -> AppsReply needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    let catalog = load_catalog(store.cfg.catalog_dir)
+    let reply = if store.cfg.mode == "mock" { mock_apps(store, catalog.len()) } else { live_apps(store, catalog) }
+    append_hosted_apps(reply, store)
+}
+
+priv fn app_health_ok(health: str) -> bool {
+    health == "healthy" || health == "running"
+}
+
+pub fn Store.overview(store: Store) -> OverviewReply needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    let reply = store.apps()
+    let unhealthy: u64 = 0
+    for app in reply.apps {
+        if !app_health_ok(app.health) { unhealthy += 1 }
+    }
+    OverviewReply {
+        apps: reply.apps
+        healthy: reply.healthy
+        unhealthy
+        vpn_apps: reply.vpn_apps
+        catalog: reply.catalog
+    }
+}
+
+priv fn mock_stacks(store: Store) -> StacksReply {
+    let stacks: Vec<StackRow> = []
+    for s in store.mock {
+        stacks.push(StackRow {
+            id: s.id.clone()
+            name: s.name.clone()
+            state: s.state.clone()
+            vpn: s.vpn
+            category: canon_category(s.category)
+            discovered: false
+            icon: resolve_app_icon(s.id, s.id, if s.containers.is_empty() { "" } else { s.containers[0].image.clone() })
+            containers: s.containers.clone()
+        })
+    }
+    StacksReply { stacks }
+}
+
+priv fn live_stacks(store: Store) -> StacksReply needs { std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    let containers = store_containers(store)
+    let stacks: Vec<StackRow> = []
+    let seen: Vec<str> = []
+    let entries = std.sys.Fs.list(store.cfg.stacks_dir) ?? []
+    for e in entries {
+        if e.kind is .Dir && !e.name.starts_with(".") {
+            seen.push(e.name.clone())
+            stacks.push(stack_from_live(e.name, containers))
+        }
+    }
+    for c in containers {
+        if hosted_is_pulse_app(c.labels) { continue }
+        if !c.stack.is_empty() && !seen.contains(c.stack) {
+            seen.push(c.stack.clone())
+            stacks.push(stack_from_live(c.stack, containers))
+        }
+    }
+    for c in containers {
+        if hosted_is_pulse_app(c.labels) { continue }
+        if c.stack.is_empty() && !seen.contains(c.name) {
+            seen.push(c.name.clone())
+            stacks.push(stack_from_live(c.name, containers))
+        }
+    }
+    StacksReply { stacks }
+}
+
+pub fn stack_from_live(id: str, containers: Vec<LiveContainer>) -> StackRow {
+    let rows: Vec<ContainerRow> = []
+    let state = ""
+    let vpn = false
+    let category = ""
+    let name = stack_display_name(id)
+    let labeled = false
+    for c in containers {
+        if c.stack == id || c.name == id {
+            rows.push(row_from_live(c, containers))
+            if c.state == "running" { state = "running" }
+            else if state != "running" {
+                if c.state == "restarting" { state = "restarting" }
+                else if state.is_empty() || state == "stopped" { state = c.state.clone() }
+            }
+            if container_via_vpn(c, containers) { vpn = true }
+            if label_enabled(c.labels) { labeled = true }
+            let cat = label_get(c.labels, "pulse.category")
+            let icon_id = resolve_app_icon(c.name, c.service, c.image)
+            let resolved = resolve_app_category(cat, icon_id, c.name, c.service, c.image, [], !label_enabled(c.labels))
+            if category.is_empty() || category == "discovered" { category = resolved }
+        }
+    }
+    if state.is_empty() { state = "stopped" }
+    let discovered = !labeled
+    if category.is_empty() { category = if discovered { "discovered" } else { "system" } }
+    let icon = if rows.is_empty() { resolve_app_icon(id, id, "") } else { rows[0].icon.clone() }
+    StackRow { id: id.clone(), name, state, vpn, category, discovered, icon, containers: rows }
+}
+
+pub fn Store.stacks(store: Store) -> StacksReply needs { std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    if store.cfg.mode == "mock" { mock_stacks(store) } else { live_stacks(store) }
+}
+
+priv fn discovered_config(store: Store, id: str) -> Option<ConfigReply> needs { std.sys.Unix, std.sys.Net } {
+    let containers = store_containers(store)
+    let compose: str = "# Discovered from Docker Engine. No Pulse compose.yml on disk.\n"
+    let found = false
+    for c in containers {
+        if c.stack == id || c.name == id {
+            found = true
+            compose.push("container: ${c.name}\n")
+            compose.push("image: ${c.image}\n")
+            if !c.ports.is_empty() { compose.push("ports: ${c.ports}\n") }
+            compose.push("state: ${c.state}\n")
+            compose.push("status: ${c.status}\n\n")
+        }
+    }
+    if !found { return .None }
+    .Some(ConfigReply { id: id.clone(), compose, env: "# no .env on disk for this discovered container\n" })
+}
+
+pub fn Store.config_get(store: Store, id: str) -> Option<ConfigReply> needs { std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    if store.cfg.mode == "mock" {
+        let .Some(i) = mock_find(store.mock, id) else { return .None }
+        let s = store.mock[i].clone()
+        return .Some(ConfigReply { id: id.clone(), compose: s.compose, env: redact_env(s.env) })
+    }
+    if store.cfg.mode == "fixture" {
+        let .Some(i) = fixture_find(store.live, id) else { return discovered_config(store, id) }
+        let c = store.live[i].clone()
+        return .Some(ConfigReply { id: id.clone(), compose: fixture_compose(c), env: fixture_env(c) })
+    }
+    let dir = stack_dir(store.cfg, id)
+    let compose_path = join2(dir, "compose.yml")
+    if file_exists(compose_path) {
+        let env_path = join2(dir, ".env")
+        return .Some(ConfigReply { id: id.clone(), compose: read_text_opt(compose_path), env: redact_env(read_text_opt(env_path)) })
+    }
+    discovered_config(store, id)
+}
+
+pub fn Store.config_put(mut store: Store, id: str, body: ConfigWrite) -> Result<OkReply, str> needs { std.sys.Fs } {
+    if body.compose.trim().is_empty() { return .Err("compose.yml is empty") }
+    if store.cfg.mode == "mock" {
+        let .Some(i) = mock_find(store.mock, id) else { return .Err("stack not found") }
+        store.mock[i].compose = body.compose.clone()
+        if !body.env.is_empty() { store.mock[i].env = body.env.clone() }
+        note(mut store, "config", "saved $id")
+        return .Ok(OkReply { ok: true })
+    }
+    let dir = stack_dir(store.cfg, id)
+    if !file_exists(dir) { return .Err("stack not found") }
+    try {
+        write_text(join2(dir, "compose.yml"), body.compose)?
+        if !body.env.is_empty() { write_text(join2(dir, ".env"), body.env)? }
+    } catch { _ => return .Err("failed to write config") }
+    note(mut store, "config", "saved $id")
+    .Ok(OkReply { ok: true })
+}
+
+priv fn valid_action(action: str) -> bool {
+    action == "start" || action == "stop" || action == "restart" || action == "pull"
+}
+
+priv fn live_stack_containers(store: Store, id: str) -> Vec<LiveContainer> needs { std.sys.Unix, std.sys.Net } {
+    let out: Vec<LiveContainer> = []
+    for c in store_containers(store) {
+        if c.stack == id || c.name == id { out.push(c.clone()) }
+    }
+    out
+}
+
+priv fn labeled_compose_project(containers: Vec<LiveContainer>) -> str {
+    for c in containers {
+        let project = label_get(c.labels, "com.docker.compose.project")
+        if !project.is_empty() { return project }
+    }
+    ""
+}
+
+priv fn command_error(out: std.sys.Output, fallback: str) -> str {
+    if !out.stderr.trim().is_empty() { return out.stderr.trim() }
+    if !out.stdout.trim().is_empty() { return out.stdout.trim() }
+    fallback.clone()
+}
+
+pub fn Store.action(mut store: Store, id: str, action: str) -> Result<ActionReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net } {
+    if !valid_action(action) { return .Err("action must be start, stop, restart, or pull") }
+    if store.cfg.mode == "mock" {
+        if id == "filebrowser" && action == "restart" {
+            note(mut store, "warn", "filebrowser restart failed")
+            return .Err("Error response from daemon: Conflict. The container name \"/filebrowser\" is already in use by container \"7c1e9a2b4d55\". You have to remove (or rename) that container to be able to reuse that name.\nContainer filebrowser Creating\nfailed to restart container filebrowser: name collision with an existing compose project\nretry 1: docker restart filebrowser\nretry 2: docker restart filebrowser\nretry 3: docker restart filebrowser\nretry 4: docker restart filebrowser\nretry 5: docker restart filebrowser\nretry 6: docker restart filebrowser\nfilebrowser restart aborted after repeated name collisions")
+        }
+        let next = if action == "stop" { "stopped" } else { "running" }
+        if action != "pull" && !mock_set_state(mut store.mock, id, next) { return .Err("stack not found") }
+        if action == "pull" && mock_find(store.mock, id) is .None { return .Err("stack not found") }
+        let .Some(i) = mock_find(store.mock, id) else { return .Err("stack not found") }
+        note(mut store, "action", "$action $id")
+        return .Ok(ActionReply { ok: true, id: id.clone(), action: action.clone(), state: store.mock[i].state.clone(), simulated: true })
+    }
+    if store.cfg.mode == "fixture" {
+        if id == "sb-deunhealth" && (action == "restart" || action == "start") {
+            fixture_set_state(mut store.live, id, "restarting")
+            note(mut store, "warn", "deunhealth health check failed")
+            return .Err("Error response from daemon: Conflict. The container name \"/sb-deunhealth\" is already in use by container \"9f3c2a1b7e44\". You have to remove (or rename) that container to be able to reuse that name.\nContainer sb-deunhealth Creating\nfailed to $action container sb-deunhealth: name collision with the existing media compose project\nretry 1: docker $action sb-deunhealth\nretry 2: docker $action sb-deunhealth\nretry 3: docker $action sb-deunhealth\nretry 4: docker $action sb-deunhealth\nretry 5: docker $action sb-deunhealth\nretry 6: docker $action sb-deunhealth\nsb-deunhealth $action aborted after repeated name collisions")
+        }
+        let next = if action == "stop" { "exited" } else { "running" }
+        if action != "pull" && !fixture_set_state(mut store.live, id, next) { return .Err("stack not found") }
+        if action == "pull" && fixture_find(store.live, id) is .None { return .Err("stack not found") }
+        let .Some(i) = fixture_find(store.live, id) else { return .Err("stack not found") }
+        note(mut store, "action", "$action $id")
+        return .Ok(ActionReply { ok: true, id: id.clone(), action: action.clone(), state: store.live[i].state.clone(), simulated: true })
+    }
+    let containers = live_stack_containers(store, id)
+    if prefer_container_lifecycle(action, containers.len()) {
+        for c in containers {
+            try {
+                let out = docker_lifecycle(c.name, action)?
+                if out.status is .Code(code) && code != 0 { return .Err(command_error(out, "docker $action ${c.name} failed")) }
+            } catch { _ => return .Err("docker $action failed") }
+        }
+        note(mut store, "action", "$action $id")
+        return .Ok(ActionReply { ok: true, id: id.clone(), action: action.clone(), state: if action == "stop" { "stopped" } else { "running" }, simulated: false })
+    }
+    let dir = stack_dir(store.cfg, id)
+    let project = compose_project_name(id, labeled_compose_project(containers))
+    if file_exists(join2(dir, "compose.yml")) {
+        let args: Vec<str> = match action {
+            "start" => ["up", "-d"]
+            "stop" => ["stop"]
+            "restart" => ["restart"]
+            _ => ["pull"]
+        }
+        try {
+            let out = compose_run(dir, project, args)?
+            if out.status is .Code(code) && code != 0 { return .Err(command_error(out, "compose failed")) }
+        } catch { _ => return .Err("docker compose failed") }
+        note(mut store, "action", "$action $id")
+        return .Ok(ActionReply { ok: true, id: id.clone(), action: action.clone(), state: if action == "stop" { "stopped" } else { "running" }, simulated: false })
+    }
+    if action == "pull" && !containers.is_empty() {
+        for c in containers {
+            try {
+                let out = docker_pull(c.image)?
+                if out.status is .Code(code) && code != 0 { return .Err(command_error(out, "docker pull ${c.image} failed")) }
+            } catch { _ => return .Err("docker pull failed") }
+        }
+        note(mut store, "action", "$action $id")
+        return .Ok(ActionReply { ok: true, id: id.clone(), action: action.clone(), state: "running", simulated: false })
+    }
+    .Err("stack not found")
+}
+
+pub fn Store.catalog(store: Store, category: str, q: str) -> CatalogReply needs { std.sys.Fs } {
+    CatalogReply { apps: catalog_filter(load_catalog(store.cfg.catalog_dir), category, q) }
+}
+
+pub fn Store.install(mut store: Store, id: str, body: InstallWrite) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process } {
+    let apps = load_catalog(store.cfg.catalog_dir)
+    let found = apps.filter { a => a.id == id }
+    if found.is_empty() { return .Err("catalog app not found") }
+    let app = found[0].clone()
+    let subdomain = if body.subdomain.trim().is_empty() { if app.subdomain.is_empty() { id.clone() } else { app.subdomain.clone() } } else { body.subdomain.trim() }
+    let vpn = body.vpn || app.vpn
+    if store.cfg.mode == "mock" || store.cfg.mode == "fixture" {
+        if store.cfg.mode == "mock" && mock_find(store.mock, id) is .Some(_) { return .Err("already installed") }
+        if store.cfg.mode == "fixture" && catalog_fixture_installed(store.live, id) { return .Err("already installed") }
+        let route = "$subdomain.${store.cfg.base_domain}"
+        let image = if app.image.is_empty() { "catalog/$id" } else { app.image.clone() }
+        store.mock.push(MockStack {
+            id: id.clone()
+            name: app.name.clone()
+            category: app.category.clone()
+            description: app.description.clone()
+            vpn
+            url: "https://$route"
+            route
+            port: app.port
+            state: "running"
+            compose: "services:\n  $id:\n    image: $image\n"
+            env: "PUID=1000\nPGID=1000\nTZ=America/Chicago\n"
+            logs: "${app.name} installed from catalog (mock)\n"
+            containers: [ContainerRow { id: "mock-$id", name: id.clone(), state: "running", status: "Up just now", image: image.clone(), icon: resolve_app_icon(id, id, app.image), ports: "", alert: "", display: app.name.clone(), digest: image_digest_of(app.image), networks: "pulse", project: id.clone(), service: id.clone(), via_vpn: vpn }]
+        })
+        if store.cfg.mode == "fixture" {
+            store.live.push(LiveContainer {
+                id: "fix-$id"
+                name: id.clone()
+                state: "running"
+                status: "Up just now"
+                image: image.clone()
+                stack: id.clone()
+                service: id.clone()
+                ports: ""
+                labels: [
+                    ("com.docker.compose.project", id.clone()),
+                    ("com.docker.compose.service", id.clone()),
+                    ("pulse.enable", "true"),
+                    ("pulse.name", app.name.clone()),
+                    ("pulse.category", app.category.clone()),
+                    ("pulse.description", app.description.clone()),
+                    ("pulse.icon", app.icon.clone()),
+                ]
+                digest: image_digest_of(app.image)
+                networks: "pulse"
+                network_mode: ""
+            })
+        }
+        note(mut store, "install", "installed $id")
+        return .Ok(OkReply { ok: true })
+    }
+    let tmpl = read_text_opt(catalog_compose_path(store.cfg.catalog_dir, id))
+    let rendered = if tmpl.is_empty() { synthesize_compose(app, store.cfg, subdomain, vpn) } else { render_template(tmpl, store.cfg, subdomain, vpn) }
+    if rendered.trim().is_empty() { return .Err("compose template missing") }
+    let env_tmpl = read_text_opt(catalog_env_path(store.cfg.catalog_dir, id))
+    let fallback: str = "PUID=1000\nPGID=1000\nTZ=America/Chicago\nBASE_DOMAIN="
+    fallback.push(r"${BASE_DOMAIN}")
+    fallback.push("\n")
+    let env = render_template(if env_tmpl.is_empty() { fallback } else { env_tmpl }, store.cfg, subdomain, vpn)
+    let dir = stack_dir(store.cfg, id)
+    try {
+        ensure_dir(dir)?
+        write_text(join2(dir, "compose.yml"), rendered)?
+        write_text(join2(dir, ".env"), env)?
+        let up = compose_run(dir, id, ["up", "-d"])?
+        if up.status is .Code(code) && code != 0 { return .Err(if up.stderr.is_empty() { "compose up failed" } else { up.stderr }) }
+    } catch { _ => return .Err("install failed") }
+    note(mut store, "install", "installed $id")
+    .Ok(OkReply { ok: true })
+}
+
+priv fn catalog_fixture_installed(live: Vec<LiveContainer>, id: str) -> bool {
+    if fixture_find(live, id) is .Some(_) { return true }
+    fixture_find(live, "sb-$id") is .Some(_)
+}
+
+pub fn Store.install_batch(mut store: Store, body: InstallBatchWrite) -> InstallBatchReply needs { std.sys.Fs, std.sys.Process } {
+    let installed: Vec<str> = []
+    let failed: Vec<InstallBatchItem> = []
+    for id in body.ids {
+        let clean = id.trim()
+        if clean.is_empty() { continue }
+        match store.install(clean, InstallWrite { subdomain: clean.clone(), vpn: body.vpn }) {
+            .Ok(_) => installed.push(clean.clone())
+            .Err(e) => failed.push(InstallBatchItem { id: clean.clone(), ok: false, error: e })
+        }
+    }
+    InstallBatchReply { ok: failed.is_empty() && !installed.is_empty(), installed, failed }
+}
+
+pub fn Store.remove(mut store: Store, id: str) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process } {
+    if store.cfg.mode == "mock" {
+        let .Some(i) = mock_find(store.mock, id) else { return .Err("stack not found") }
+        store.mock = drop_at(store.mock, i)
+        note(mut store, "delete", "archived $id")
+        return .Ok(OkReply { ok: true })
+    }
+    let dir = stack_dir(store.cfg, id)
+    if !file_exists(dir) { return .Err("stack not found") }
+    try {
+        if file_exists(join2(dir, "compose.yml")) {
+            compose_run(dir, id, ["down"])?
+        }
+        let archive_root = join2(store.cfg.stacks_dir, ".archive")
+        ensure_dir(archive_root)?
+        let dest = join2(archive_root, "$id-${store.seq}")
+        std.sys.Fs.rename(dir, dest)?
+    } catch { _ => return .Err("archive failed") }
+    note(mut store, "delete", "archived $id")
+    .Ok(OkReply { ok: true })
+}
+
+priv fn drop_at(xs: Vec<MockStack>, idx: u64) -> Vec<MockStack> {
+    let out: Vec<MockStack> = []
+    for i in 0..xs.len() {
+        if i != idx { out.push(xs[i].clone()) }
+    }
+    out
+}
+
+pub fn Store.logs(store: Store, id: str) -> LogsReply needs { std.sys.Unix, std.sys.Net } {
+    if store.cfg.mode == "mock" {
+        for s in store.mock {
+            if s.id == id { return LogsReply { id: id.clone(), logs: s.logs.clone() } }
+            for c in s.containers {
+                if c.id == id || c.name == id { return LogsReply { id: id.clone(), logs: s.logs.clone() } }
+            }
+        }
+        return LogsReply { id: id.clone(), logs: "" }
+    }
+    if store.cfg.mode == "fixture" {
+        let .Some(i) = fixture_find(store.live, id) else { return LogsReply { id: id.clone(), logs: "" } }
+        let c = store.live[i].clone()
+        return LogsReply { id: id.clone(), logs: fixture_logs(c) }
+    }
+    let containers = docker_list(store.cfg.docker_sock)
+    if docker_find(containers, id) is .Some(c) {
+        return LogsReply { id: id.clone(), logs: docker_logs(store.cfg.docker_sock, c.id) }
+    }
+    for c in containers {
+        if c.stack == id {
+            return LogsReply { id: id.clone(), logs: docker_logs(store.cfg.docker_sock, c.id) }
+        }
+    }
+    LogsReply { id: id.clone(), logs: docker_logs(store.cfg.docker_sock, id) }
+}
+
+priv fn mock_health_line(store: Store, needle: str) -> str {
+    let want = lower_ascii(needle)
+    for s in store.mock {
+        for c in s.containers {
+            let blob = lower_ascii("${c.name} ${c.service} ${c.image}")
+            if blob.contains(want) && (lower_ascii(c.state) == "running" || lower_ascii(c.status).contains("up")) {
+                let state = if c.state.is_empty() { "running" } else { c.state.clone() }
+                let status = if c.status.is_empty() { state.clone() } else { c.status.clone() }
+                return "$state · $status"
+            }
+        }
+    }
+    ""
+}
+
+priv fn tailscale_host_line(cfg: Config) -> str needs { std.sys.Fs, std.sys.Process } {
+    if cfg.mode != "live" { return "" }
+    let sock = if cfg.host_root.is_empty() { "/var/run/tailscale/tailscaled.sock" } else { join2(cfg.host_root, "var/run/tailscale/tailscaled.sock") }
+    if file_exists(sock) { return "host daemon · running" }
+    try {
+        let cmd = std.sys.command("tailscale")
+        std.sys.arg(mut cmd, "status")
+        std.sys.arg(mut cmd, "--json")
+        let out = std.sys.Process.run_status(cmd)?
+        if out.status is .Code(code) && code == 0 { return "host daemon · running" }
+    } catch { std.sys.IoError => return "" }
+    ""
+}
+
+pub fn Store.vpn(store: Store) -> VpnReply needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net } {
+    let deps: Vec<str> = []
+    if store.cfg.mode == "mock" {
+        for s in store.mock {
+            for c in s.containers {
+                if c.via_vpn && !vpn_gateway_container(c.name) && !vpn_gateway_container(c.display) && !deps.contains(c.display) {
+                    deps.push(c.display.clone())
+                }
+            }
+        }
+    } else {
+        let containers = store_containers(store)
+        for c in containers {
+            if container_via_vpn(c, containers) {
+                let shown = display_app_name(label_name(c.labels, ""), c.name, c.service, c.image)
+                if !vpn_gateway_container(shown) && !deps.contains(shown) { deps.push(shown) }
+            }
+        }
+    }
+    let status = vpn_status(store.cfg, deps)
+    let cfg = vpn_config_from_env(store.vpn_env_text(), store.cfg.mode == "mock" || store.cfg.mode == "fixture")
+    status.provider = cfg.provider.clone()
+    status.kill_switch = cfg.media_via_vpn
+    if store.cfg.mode == "mock" {
+        status.tailscale = mock_health_line(store, "tailscale")
+        status.caddy = mock_health_line(store, "caddy")
+        status.pihole = mock_health_line(store, "pihole")
+        status.npm = mock_health_line(store, "nginx-proxy")
+        if status.npm.is_empty() { status.npm = mock_health_line(store, "jc21/nginx-proxy-manager") }
+        if status.npm.is_empty() { status.npm = mock_health_line(store, "npm") }
+    } else {
+        let containers = store_containers(store)
+        status.tailscale = health_line_for(containers, "tailscale")
+        if status.tailscale.is_empty() { status.tailscale = tailscale_host_line(store.cfg) }
+        status.caddy = health_line_for(containers, "caddy")
+        status.pihole = health_line_for(containers, "pihole")
+        status.npm = health_line_for(containers, "nginx-proxy")
+        if status.npm.is_empty() { status.npm = health_line_for(containers, "jc21/nginx-proxy-manager") }
+        if status.npm.is_empty() { status.npm = health_line_for(containers, "npm") }
+    }
+    if store.cfg.mode == "mock" || store.cfg.mode == "fixture" {
+        status.detail = parse_gluetun_detail("{\"status\":\"running\"}", true)
+        if status.location.is_empty() && !cfg.server_countries.trim().is_empty() { status.location = cfg.server_countries.clone() }
+    }
+    status
+}
+
+priv fn vpn_env_candidates(cfg: Config) -> Vec<str> {
+    let out: Vec<str> = []
+    if !cfg.vpn_env.is_empty() { out.push(cfg.vpn_env.clone()) }
+    let parent = std.path.parent(cfg.stacks_dir) ?? ""
+    if !parent.is_empty() { out.push(join2(parent, ".env")) }
+    out.push("/srv/homelab/.env")
+    out.push("/mnt/homelab/.env")
+    out.push(join2(cfg.stacks_dir, "jellyfin/.env"))
+    out.push("/mnt/homelab/stacks/jellyfin/.env")
+    out.push(join2(cfg.stacks_dir, "gluetun/.env"))
+    out.push(join2(cfg.stacks_dir, "sparkbox/.env"))
+    out
+}
+
+priv fn Store.vpn_env_file(store: Store) -> str needs { std.sys.Fs } {
+    for path in vpn_env_candidates(store.cfg) {
+        if file_exists(path) && !read_text_opt(path).trim().is_empty() { return path.clone() }
+    }
+    store.cfg.vpn_env.clone()
+}
+
+priv fn Store.gluetun_env_text(store: Store) -> str needs { std.sys.Unix, std.sys.Net } {
+    if store.cfg.mode != "live" { return "" }
+    for c in store_containers(store) {
+        if vpn_gateway_container(c.name) || vpn_gateway_container(c.service) {
+            return docker_container_env(store.cfg.docker_sock, c.id)
+        }
+    }
+    ""
+}
+
+priv fn Store.vpn_env_text(store: Store) -> str needs { std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    if store.cfg.mode == "mock" || store.cfg.mode == "fixture" { return store.vpn_env.clone() }
+    let disk = read_text_opt(store.vpn_env_file())
+    let file_text = if disk.is_empty() { store.vpn_env.clone() } else { disk }
+    merge_missing_env(file_text, store.gluetun_env_text())
+}
+
+pub fn Store.vpn_config(store: Store) -> VpnConfigReply needs { std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    vpn_config_from_env(store.vpn_env_text(), store.cfg.mode == "mock" || store.cfg.mode == "fixture")
+}
+
+pub fn Store.vpn_secrets(store: Store) -> VpnSecretsReply needs { std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    let text = store.vpn_env_text()
+    VpnSecretsReply {
+        openvpn_password: env_get_first(text, ["OPENVPN_PASSWORD", "VPN_PASSWORD"])
+        wireguard_private_key: env_get(text, "WIREGUARD_PRIVATE_KEY")
+    }
+}
+
+pub fn Store.vpn_config_put(mut store: Store, body: VpnConfigWrite) -> Result<VpnConfigReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net } {
+    let next = apply_vpn_config(store.vpn_env_text(), body)
+    if store.cfg.mode == "mock" || store.cfg.mode == "fixture" {
+        store.vpn_env = next.clone()
+        note(mut store, "vpn", "saved VPN settings")
+        if body.restart {
+            let restarted = store.vpn_restart()
+            if restarted is .Err(e) { return .Err(e) }
+        }
+        return .Ok(store.vpn_config())
+    }
+    let path = store.vpn_env_file()
+    try {
+        let parent = std.path.parent(path) ?? "."
+        ensure_dir(parent)?
+        atomic_write_text(path, next)?
+    } catch { _ => return .Err("failed to write VPN settings") }
+    store.vpn_env = next
+    note(mut store, "vpn", "saved VPN settings")
+    if body.restart {
+        let restarted = store.vpn_restart()
+        if restarted is .Err(e) { return .Err(e) }
+    }
+    .Ok(store.vpn_config())
+}
+
+pub fn Store.vpn_restart(mut store: Store) -> Result<VpnRestartReply, str> needs { std.sys.Fs, std.sys.Process } {
+    if store.cfg.mode == "mock" || store.cfg.mode == "fixture" {
+        note(mut store, "vpn", "restarted Gluetun")
+        return .Ok(VpnRestartReply { ok: true, simulated: true, detail: "Gluetun restart simulated" })
+    }
+    try {
+        if file_exists(store.cfg.core_compose) {
+            let root = std.path.parent(store.cfg.core_compose) ?? "."
+            let cmd = std.sys.command("docker")
+            std.sys.arg(mut cmd, "compose")
+            std.sys.arg(mut cmd, "-f")
+            std.sys.arg(mut cmd, store.cfg.core_compose)
+            std.sys.arg(mut cmd, "--env-file")
+            std.sys.arg(mut cmd, store.vpn_env_file())
+            std.sys.arg(mut cmd, "--project-directory")
+            std.sys.arg(mut cmd, root)
+            std.sys.arg(mut cmd, "up")
+            std.sys.arg(mut cmd, "-d")
+            std.sys.arg(mut cmd, "--force-recreate")
+            std.sys.arg(mut cmd, "--no-deps")
+            std.sys.arg(mut cmd, "gluetun")
+            let out = std.sys.Process.run_status(cmd)?
+            if out.status is .Code(code) && code != 0 { return .Err("Gluetun recreate failed") }
+        } else {
+            let cmd = std.sys.command("docker")
+            std.sys.arg(mut cmd, "restart")
+            std.sys.arg(mut cmd, "gluetun")
+            let out = std.sys.Process.run_status(cmd)?
+            if out.status is .Code(code) && code != 0 { return .Err("Gluetun restart failed") }
+        }
+    } catch { _ => return .Err("Gluetun restart failed") }
+    note(mut store, "vpn", "restarted Gluetun")
+    .Ok(VpnRestartReply { ok: true, simulated: false, detail: "Gluetun recreated" })
+}
+
+priv fn live_stack_env(store: Store, id: str) -> str needs { std.sys.Fs } {
+    let path = join2(stack_dir(store.cfg, id), ".env")
+    read_text_opt(path)
+}
+
+pub fn Store.credentials(store: Store, id: str) -> Option<CredentialsReply> needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net } {
+    if store.cfg.mode == "mock" {
+        let .Some(i) = mock_find(store.mock, id) else { return .None }
+        let s = store.mock[i].clone()
+        return .Some(credentials_from_env(s.id, s.name, resolve_app_icon(s.id, s.id, ""), s.url, s.env, s.containers, s.compose))
+    }
+    if store.cfg.mode == "fixture" {
+        return fixture_credentials(store.live, id)
+    }
+    let stacks = live_stacks(store)
+    for row in stacks.stacks {
+        if row.id == id {
+            let env = live_stack_env(store, id)
+            let compose = read_text_opt(join2(stack_dir(store.cfg, id), "compose.yml"))
+            let url = ""
+            for c in store_containers(store) {
+                if (c.stack == id || c.name == id) && url.is_empty() {
+                    let labeled = label_get(c.labels, "pulse.url")
+                    if !labeled.is_empty() { url = labeled }
+                    else {
+                        let route = label_get(c.labels, "caddy")
+                        if !route.is_empty() { url = "https://$route" }
+                    }
+                }
+            }
+            return .Some(credentials_from_env(row.id, row.name, row.icon, url, env, row.containers, compose))
+        }
+    }
+    .None
+}
+
+pub fn Store.credentials_all(store: Store) -> CredentialsListReply needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net } {
+    let stacks = store.stacks()
+    let out: Vec<CredentialsReply> = []
+    for row in stacks.stacks {
+        if store.credentials(row.id) is .Some(creds) { out.push(creds) }
+    }
+    CredentialsListReply { stacks: out }
+}
+
+pub fn Store.events_text(store: Store) -> str {
+    let payload = std.json.encode(store.events)
+    http.format_sse_event(.Some("snapshot"), .Some(u64_str(store.seq)), payload, .Some(3000))
+}
+
+priv fn mock_set_service_vpn(mut stacks: Vec<MockStack>, id: str, service: str, via_vpn: bool) -> Result<str, str> {
+    let .Some(i) = mock_find(stacks, id) else { return .Err("stack not found") }
+    if vpn_gateway_container(service) || vpn_gateway_container(stacks[i].id) { return .Err("Gluetun is the VPN gateway and cannot route through itself") }
+    let found = false
+    for j in 0..stacks[i].containers.len() {
+        let name = stacks[i].containers[j].service
+        let alt = stacks[i].containers[j].name
+        if name == service || alt == service || strip_app_affixes(alt) == service {
+            stacks[i].containers[j].via_vpn = via_vpn
+            stacks[i].containers[j].networks = if via_vpn { "via gluetun" } else { "pulse" }
+            found = true
+        }
+    }
+    if !found { return .Err("service not found") }
+    match set_compose_service_vpn(stacks[i].compose, service, via_vpn) {
+        .Ok(next) => stacks[i].compose = next
+        .Err(e) => {
+            if service != stacks[i].id && stacks[i].containers.len() == 1 {
+                match set_compose_service_vpn(stacks[i].compose, stacks[i].id, via_vpn) {
+                    .Ok(next) => stacks[i].compose = next
+                    .Err(_) => return .Err(e)
+                }
+            } else {
+                return .Err(e)
+            }
+        }
+    }
+    stacks[i].vpn = via_vpn
+    .Ok(stacks[i].state.clone())
+}
+
+pub fn Store.service_vpn_put(mut store: Store, id: str, body: ServiceVpnWrite) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net } {
+    if !body.confirm { return .Err("confirm the VPN routing change before applying it") }
+    let service = body.service.trim()
+    if service.is_empty() { return .Err("service name is empty") }
+    if vpn_gateway_container(service) { return .Err("Gluetun is the VPN gateway and cannot route through itself") }
+    if store.cfg.mode == "mock" {
+        match mock_set_service_vpn(mut store.mock, id, service, body.via_vpn) {
+            .Ok(_) => {
+                note(mut store, "vpn", "updated VPN routing for $service")
+                return .Ok(OkReply { ok: true })
+            }
+            .Err(e) => return .Err(e)
+        }
+    }
+    if store.cfg.mode == "fixture" {
+        let found = false
+        for i in 0..store.live.len() {
+            let c = store.live[i].clone()
+            if (c.stack == id || c.name == id) && (c.service == service || c.name == service || strip_app_affixes(c.name) == service) {
+                if vpn_gateway_container(c.name) || vpn_gateway_container(c.service) { return .Err("Gluetun is the VPN gateway and cannot route through itself") }
+                store.live[i].network_mode = if body.via_vpn { "service:gluetun" } else { "" }
+                store.live[i].networks = if body.via_vpn { "" } else { store.live[i].networks.clone() }
+                found = true
+            }
+        }
+        if !found { return .Err("service not found") }
+        note(mut store, "vpn", "updated VPN routing for $service")
+        return .Ok(OkReply { ok: true })
+    }
+    let dir = stack_dir(store.cfg, id)
+    let compose_path = join2(dir, "compose.yml")
+    if !file_exists(compose_path) { return .Err("this stack has no compose.yml, so Pulse cannot change VPN routing safely") }
+    let compose = read_text_opt(compose_path)
+    let next = match set_compose_service_vpn(compose, service, body.via_vpn) {
+        .Ok(text) => text
+        .Err(e) => return .Err(e)
+    }
+    try { write_text(compose_path, next)? } catch { _ => return .Err("failed to write compose.yml") }
+    let containers = live_stack_containers(store, id)
+    let project = compose_project_name(id, labeled_compose_project(containers))
+    let recreated = try {
+        let out = compose_run(dir, project, ["up", "-d", "--no-deps", "--force-recreate", service.clone()])?
+        if out.status is .Code(code) && code != 0 {
+            write_text(compose_path, compose)?
+            return .Err(command_error(out, "recreating $service failed; compose.yml was restored"))
+        }
+        true
+    } catch { std.sys.IoError => false }
+    if !recreated {
+        let restored = try {
+            write_text(compose_path, compose)?
+            true
+        } catch { std.sys.IoError => false }
+        if restored { return .Err("recreating $service failed; compose.yml was restored") }
+        return .Err("recreating $service failed and compose.yml could not be restored")
+    }
+    note(mut store, "vpn", "updated VPN routing for $service")
+    .Ok(OkReply { ok: true })
+}

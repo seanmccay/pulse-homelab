@@ -1,0 +1,10 @@
+id: filebrowser
+name: FileBrowser
+category: files
+source: phase0
+description: Web file manager for /mnt/media
+vpn: false
+port: 8086
+subdomain: files
+homepage: https://filebrowserquantum.com/
+github: https://github.com/gtsteffaniak/filebrowser

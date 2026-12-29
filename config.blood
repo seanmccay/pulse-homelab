@@ -1,0 +1,33 @@
+namespace pulse
+
+pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } {
+    let sock = env_or("PULSE_DOCKER_SOCK", "/var/run/docker.sock")
+    let want = lower_ascii(env_or("PULSE_MODE", ""))
+    let sock_ok = file_exists(sock)
+    let mode = if want == "mock" { "mock" }
+        else if want == "fixture" { "fixture" }
+        else if want == "live" { if sock_ok { "live" } else { "mock" } }
+        else if sock_ok { "live" }
+        else { "mock" }
+    let stacks_default = if mode == "live" && file_exists("/srv/homelab/stacks") { "/srv/homelab/stacks" } else { "./stacks" }
+    let stacks_dir = env_or("PULSE_STACKS_DIR", stacks_default)
+    let homelab_root = try { std.path.parent(stacks_dir)? } catch { _ => "." }
+    let port_n = parse_u64_or(env_or("PULSE_PORT", "8080"), 8080)
+    Config {
+        mode
+        readonly: env_flag("PULSE_READONLY")
+        stacks_dir
+        catalog_dir: env_or("PULSE_CATALOG_DIR", "./catalog")
+        web_dir: env_or("PULSE_WEB_DIR", "./web")
+        docker_sock: sock
+        gluetun_url: env_or("GLUETUN_CONTROL_URL", "http://gluetun:8000")
+        base_domain: env_or("BASE_DOMAIN", "lab.arpa")
+        port: port_n.to_u16()
+        data_root: env_or("PULSE_DATA_ROOT", "/srv/homelab/data")
+        media_root: env_or("MEDIA_ROOT", "/mnt/media")
+        host_root: env_or("PULSE_HOST_ROOT", "")
+        vpn_env: env_or("PULSE_VPN_ENV", join2(homelab_root, ".env"))
+        core_compose: env_or("PULSE_CORE_COMPOSE", join2(homelab_root, "compose.core.yml"))
+        apps_dir: env_or("PULSE_APPS_DIR", if file_exists("/data/apps") { "/data/apps" } else { "/tmp/pulse-apps" })
+    }
+}

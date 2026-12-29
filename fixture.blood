@@ -1,0 +1,234 @@
+namespace pulse
+
+priv fn fixture_labels(project: str, service: str, name: str, category: str, description: str, url: str, vpn: bool, discovered: bool) -> Vec<(str, str)> {
+    let labels: Vec<(str, str)> = [
+        ("com.docker.compose.project", project.clone()),
+        ("com.docker.compose.service", service.clone()),
+    ]
+    if !discovered {
+        labels.push(("pulse.enable", "true"))
+        labels.push(("pulse.name", name.clone()))
+        labels.push(("pulse.category", category.clone()))
+        labels.push(("pulse.description", description.clone()))
+        if !url.is_empty() { labels.push(("pulse.url", url.clone())) }
+    }
+    if vpn { labels.push(("pulse.vpn", "true")) }
+    labels
+}
+
+priv fn fixture_one(name: str, service: str, image: str, project: str, display: str, category: str, description: str, url: str, vpn: bool, state: str, status: str, ports: str) -> LiveContainer {
+    fixture_row(name, service, image, project, display, category, description, url, vpn, state, status, ports, false)
+}
+
+priv fn fixture_discovered(name: str, service: str, image: str, project: str, vpn: bool, state: str, status: str, ports: str) -> LiveContainer {
+    fixture_row(name, service, image, project, "", "", "", "", vpn, state, status, ports, true)
+}
+
+priv fn fixture_grouped(name: str, service: str, image: str, state: str, status: str, ports: str) -> LiveContainer {
+    let row = fixture_discovered(name, service, image, "media", false, state, status, ports)
+    row.stack = "media"
+    row
+}
+
+priv fn fixture_row(name: str, service: str, image: str, project: str, display: str, category: str, description: str, url: str, vpn: bool, state: str, status: str, ports: str, discovered: bool) -> LiveContainer {
+    LiveContainer {
+        id: "fix-$name"
+        name: name.clone()
+        state: state.clone()
+        status: status.clone()
+        image: image.clone()
+        stack: name.clone()
+        service: service.clone()
+        ports: ports.clone()
+        labels: fixture_labels(project, service, display, category, description, url, vpn, discovered)
+        digest: image_digest_of(image)
+        networks: "${project}_default"
+        network_mode: if vpn && service != "gluetun" { "service:gluetun" } else { "" }
+    }
+}
+
+pub fn fixture_containers() -> Vec<LiveContainer> {
+    let rows: Vec<LiveContainer> = [
+        fixture_one("sb-jellyfin", "jellyfin", "jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771", "media", "Jellyfin", "media", "Movies and TV with hardware transcoding", "https://jellyfin.lab.arpa", false, "running", "Up 6 hours", "8096:8096/tcp"),
+        fixture_one("sb-seerr", "seerr", "fallenbagel/jellyseerr:2.7.3@sha256:7c1a0b9e4d2f8a6c5b3e1d0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a09", "media", "Seerr", "media", "Request manager for the media stack", "https://seerr.lab.arpa", false, "running", "Up 6 hours", "5055:5055/tcp"),
+        fixture_one("sb-gluetun", "gluetun", "qmcgaw/gluetun:v3.40.0@sha256:11aa22bb33cc44dd55ee66ff77889900aabbccddeeff00112233445566778899", "media", "Gluetun", "network", "VPN gateway and kill switch", "", true, "running", "Up 6 hours", "8888:8888/tcp"),
+        fixture_one("sb-deunhealth", "deunhealth", "qmcgaw/deunhealth:v0.9.1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "media", "Deunhealth", "system", "Restarts unhealthy VPN dependents", "", false, "restarting", "Restarting (1) 12 seconds ago", ""),
+        fixture_one("sb-qbittorrent", "qbittorrent", "lscr.io/linuxserver/qbittorrent:5.3.1@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "media", "qBittorrent", "download", "Torrent client behind Gluetun", "https://qbittorrent.lab.arpa", true, "running", "Up 6 hours", "8089:8089/tcp"),
+        fixture_one("sb-sabnzbd", "sabnzbd", "lscr.io/linuxserver/sabnzbd:5.2.0@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "media", "SABnzbd", "download", "Usenet client behind Gluetun", "https://sabnzbd.lab.arpa", true, "running", "Up 6 hours", "8186:8186/tcp"),
+        fixture_one("sb-sonarr", "sonarr", "lscr.io/linuxserver/sonarr:4.0.20@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "media", "Sonarr", "download", "TV library manager behind Gluetun", "https://sonarr.lab.arpa", true, "running", "Up 6 hours", "8989:8989/tcp"),
+        fixture_one("sb-radarr", "radarr", "lscr.io/linuxserver/radarr:6.4.4@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "media", "Radarr", "download", "Movie library manager behind Gluetun", "https://radarr.lab.arpa", true, "running", "Up 6 hours", "7878:7878/tcp"),
+        fixture_one("sb-prowlarr", "prowlarr", "lscr.io/linuxserver/prowlarr:3.1.0@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "media", "Prowlarr", "download", "Indexer manager behind Gluetun", "https://prowlarr.lab.arpa", true, "running", "Up 6 hours", "8181:8181/tcp"),
+        fixture_one("sb-byparr", "byparr", "ghcr.io/thephaseless/byparr:1.3.1@sha256:1212121212121212121212121212121212121212121212121212121212121212", "media", "Byparr", "download", "Cloudflare bypass behind Gluetun", "", true, "running", "Up 6 hours", "8191:8191/tcp"),
+        fixture_one("sb-immich-server", "immich-server", "ghcr.io/immich-app/immich-server:v3.4.3@sha256:3434343434343434343434343434343434343434343434343434343434343434", "media", "Immich", "photos", "Self-hosted photo library", "https://immich.lab.arpa", false, "running", "Up 6 hours", "2283:2283/tcp"),
+        fixture_one("immich_server", "immich_server", "ghcr.io/immich-app/immich-server:v3.4.3@sha256:3535353535353535353535353535353535353535353535353535353535353535", "immich", "Immich", "photos", "Self-hosted photo library", "https://photos.lab.arpa", false, "running", "Up 5 hours", "2283:2283/tcp"),
+        fixture_one("sb-immich-ml", "immich-ml", "ghcr.io/immich-app/immich-machine-learning:v3.4.3@sha256:3636363636363636363636363636363636363636363636363636363636363636", "media", "Immich ML", "photos", "Immich machine learning sidecar", "", false, "running", "Up 6 hours", ""),
+        fixture_one("immich_machine_learning", "immich_machine_learning", "ghcr.io/immich-app/immich-machine-learning:v3.4.3@sha256:3737373737373737373737373737373737373737373737373737373737373737", "immich", "Immich ML", "photos", "Immich machine learning sidecar", "", false, "running", "Up 5 hours", ""),
+        fixture_one("sb-immich-postgres", "immich-postgres", "ghcr.io/immich-app/postgres:16-vectorchord@sha256:3838383838383838383838383838383838383838383838383838383838383838", "media", "Immich Postgres", "photos", "Immich database sidecar", "", false, "running", "Up 6 hours", "5432/tcp"),
+        fixture_one("immich_postgres", "immich_postgres", "tensorchord/pgvecto-rs:pg16-v0.4.0@sha256:3939393939393939393939393939393939393939393939393939393939393939", "immich", "Immich Postgres", "photos", "Immich database sidecar", "", false, "running", "Up 5 hours", "5432/tcp"),
+        fixture_one("sb-immich-redis", "immich-redis", "redis:7@sha256:4040404040404040404040404040404040404040404040404040404040404040", "media", "Immich Redis", "photos", "Immich cache sidecar", "", false, "running", "Up 6 hours", "6379/tcp"),
+        fixture_one("immich_redis", "immich_redis", "redis:7@sha256:4141414141414141414141414141414141414141414141414141414141414141", "immich", "Immich Redis", "photos", "Immich cache sidecar", "", false, "running", "Up 5 hours", "6379/tcp"),
+        fixture_one("sb-portainer", "portainer", "portainer/portainer-ce:2.33.6@sha256:4242424242424242424242424242424242424242424242424242424242424242", "media", "Portainer", "system", "Docker management UI", "https://portainer.lab.arpa", false, "running", "Up 6 hours", "9000:9000/tcp"),
+        fixture_one("sb-homepage", "homepage", "ghcr.io/gethomepage/homepage:v1.8.0@sha256:4343434343434343434343434343434343434343434343434343434343434343", "media", "Homepage", "system", "Homelab dashboard", "https://home.lab.arpa", false, "running", "Up 6 hours", "3000:3000/tcp"),
+        fixture_one("sb-npm", "npm", "jc21/nginx-proxy-manager:2.13.5@sha256:4444444444444444444444444444444444444444444444444444444444444444", "media", "Nginx Proxy Manager", "network", "Reverse proxy manager", "https://npm.lab.arpa", false, "exited", "Exited (1) 4 minutes ago", "81:81/tcp"),
+        fixture_one("sb-filebrowser", "filebrowser", "gtstef/filebrowser:2.1.0-stable@sha256:4545454545454545454545454545454545454545454545454545454545454545", "media", "FileBrowser", "files", "Web file manager for /mnt/media", "https://files.lab.arpa", false, "running", "Up 6 hours", "8086:8086/tcp"),
+        fixture_discovered("sb-dashboard", "dashboard", "homelab/dashboard:1.0.0@sha256:4646464646464646464646464646464646464646464646464646464646464646", "media", false, "running", "Up 6 hours", "8443:8443/tcp"),
+        fixture_discovered("pulse-test", "pulse", "pulse:local@sha256:4747474747474747474747474747474747474747474747474747474747474747", "pulse", false, "running", "Up 2 hours", "8445:8080/tcp"),
+        fixture_discovered("pulse", "pulse", "pulse:local@sha256:4848484848484848484848484848484848484848484848484848484848484848", "pulse", false, "running", "Up 2 hours", "8080:8080/tcp"),
+        fixture_grouped("sbx-jellyfin", "jellyfin", "jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771", "running", "Up 6 hours", "18096:8096/tcp"),
+        fixture_grouped("sbx-seerr", "seerr", "fallenbagel/jellyseerr:2.7.3@sha256:7c1a0b9e4d2f8a6c5b3e1d0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a09", "running", "Up 6 hours", "15055:5055/tcp"),
+        fixture_grouped("sbx-gluetun", "gluetun", "qmcgaw/gluetun:v3.40.0@sha256:11aa22bb33cc44dd55ee66ff77889900aabbccddeeff00112233445566778899", "running", "Up 6 hours", "18888:8888/tcp"),
+        fixture_grouped("sbx-deunhealth", "deunhealth", "qmcgaw/deunhealth:v0.9.1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "running", "Up 6 hours", ""),
+        fixture_grouped("sbx-qbittorrent", "qbittorrent", "lscr.io/linuxserver/qbittorrent:5.3.1@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "running", "Up 6 hours", "18089:8089/tcp"),
+        fixture_grouped("sbx-sabnzbd", "sabnzbd", "lscr.io/linuxserver/sabnzbd:5.2.0@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "running", "Up 6 hours", "18186:8186/tcp"),
+        fixture_grouped("sbx-sonarr", "sonarr", "lscr.io/linuxserver/sonarr:4.0.20@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "running", "Up 6 hours", "18989:8989/tcp"),
+        fixture_grouped("sbx-radarr", "radarr", "lscr.io/linuxserver/radarr:6.4.4@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "running", "Up 6 hours", "17878:7878/tcp"),
+        fixture_grouped("sbx-prowlarr", "prowlarr", "lscr.io/linuxserver/prowlarr:3.1.0@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "running", "Up 6 hours", "18181:8181/tcp"),
+        fixture_grouped("sbx-byparr", "byparr", "ghcr.io/thephaseless/byparr:1.3.1@sha256:1212121212121212121212121212121212121212121212121212121212121212", "running", "Up 6 hours", "18191:8191/tcp"),
+        fixture_grouped("sbx-immich-server", "immich-server", "ghcr.io/immich-app/immich-server:v3.4.3@sha256:3434343434343434343434343434343434343434343434343434343434343434", "running", "Up 6 hours", "12283:2283/tcp"),
+        fixture_grouped("sbx-immich-ml", "immich-ml", "ghcr.io/immich-app/immich-machine-learning:v3.4.3@sha256:3636363636363636363636363636363636363636363636363636363636363636", "running", "Up 6 hours", ""),
+        fixture_grouped("sbx-immich-postgres", "immich-postgres", "ghcr.io/immich-app/postgres:16-vectorchord@sha256:3838383838383838383838383838383838383838383838383838383838383838", "running", "Up 6 hours", "15432/tcp"),
+        fixture_grouped("sbx-immich-redis", "immich-redis", "redis:7@sha256:4040404040404040404040404040404040404040404040404040404040404040", "running", "Up 6 hours", "16379/tcp"),
+        fixture_grouped("sbx-npm", "npm", "jc21/nginx-proxy-manager:2.13.5@sha256:4444444444444444444444444444444444444444444444444444444444444444", "exited", "Exited (1) 4 minutes ago", "18081:81/tcp"),
+    ]
+    apply_fixture_vpn_routes(mut rows)
+    rows
+}
+
+priv fn fixture_vpn_service(service: str) -> bool {
+    service == "qbittorrent" || service == "sabnzbd" || service == "sonarr" || service == "radarr" || service == "prowlarr" || service == "byparr"
+}
+
+priv fn apply_fixture_vpn_routes(mut rows: Vec<LiveContainer>) {
+    let glue_id = "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00"
+    let media_glue_id = "b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff0011"
+    for i in 0..rows.len() {
+        if rows[i].name == "sb-gluetun" { rows[i].id = glue_id.clone() }
+        if rows[i].name == "sbx-gluetun" { rows[i].id = media_glue_id.clone() }
+    }
+    for i in 0..rows.len() {
+        if !fixture_vpn_service(rows[i].service) { continue }
+        rows[i].networks = ""
+        if rows[i].stack == "media" {
+            rows[i].network_mode = "container:$media_glue_id"
+        } else if rows[i].service == "sabnzbd" {
+            rows[i].network_mode = "container:${glue_id[0..12]}"
+        } else if rows[i].service == "sonarr" {
+            rows[i].network_mode = "container:gluetun"
+        } else if rows[i].service == "radarr" {
+            rows[i].network_mode = "service:gluetun"
+        } else {
+            rows[i].network_mode = "container:$glue_id"
+        }
+    }
+}
+
+pub fn fixture_find(containers: Vec<LiveContainer>, id: str) -> Option<u64> {
+    for i in 0..containers.len() {
+        if containers[i].name == id || containers[i].stack == id || containers[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn fixture_set_state(mut containers: Vec<LiveContainer>, id: str, state: str) -> bool {
+    let found = false
+    for i in 0..containers.len() {
+        if containers[i].name == id || containers[i].stack == id || containers[i].id == id {
+            containers[i].state = state.clone()
+            containers[i].status = if state == "running" { "Up 1 minute" } else if state == "restarting" { "Restarting (1) just now" } else { "Exited (0) just now" }
+            found = true
+        }
+    }
+    found
+}
+
+pub fn fixture_compose(c: LiveContainer) -> str {
+    let out: str = ""
+    out.push("# Fixture compose for ${c.name}\n")
+    out.push("# Long reader sample: Pulse QA scrolls this pane and copies the file.\n")
+    out.push("name: ${c.stack}\n")
+    out.push("services:\n")
+    out.push("  ${c.service}:\n")
+    out.push("    image: ${c.image}\n")
+    out.push("    container_name: ${c.name}\n")
+    out.push("    restart: unless-stopped\n")
+    if !c.ports.is_empty() {
+        out.push("    ports:\n")
+        out.push("      - \"${c.ports}\"\n")
+    }
+    out.push("    environment:\n")
+    out.push("      TZ: America/Chicago\n")
+    out.push("      PUID: \"1000\"\n")
+    out.push("      PGID: \"1000\"\n")
+    out.push("    labels:\n")
+    out.push("      pulse.enable: \"true\"\n")
+    out.push("      pulse.name: \"${c.name}\"\n")
+    out.push("      pulse.url: \"https://${c.name}.lab.arpa/very/long/path/that/must/wrap/inside/the/compose/reader/without/clipping\"\n")
+    out.push("      com.docker.compose.project: ${c.stack}\n")
+    out.push("      com.docker.compose.service: ${c.service}\n")
+    out.push("    volumes:\n")
+    out.push("      - /srv/homelab/data/${c.name}:/config\n")
+    out.push("      - /mnt/media:/media:ro\n")
+    out.push("    networks:\n")
+    out.push("      - pulse\n")
+    out.push("    healthcheck:\n")
+    out.push("      test: [\"CMD\", \"wget\", \"-qO-\", \"http://127.0.0.1:8080/health\"]\n")
+    out.push("      interval: 30s\n")
+    out.push("      timeout: 5s\n")
+    out.push("      retries: 3\n")
+    out.push("    logging:\n")
+    out.push("      driver: json-file\n")
+    out.push("      options:\n")
+    out.push("        max-size: \"10m\"\n")
+    out.push("        max-file: \"3\"\n")
+    let i: u64 = 1
+    while i <= 270 {
+        out.push("    # reader-line $i keeps this fixture compose above three hundred lines for the Stacks inspector scroll QA.\n")
+        i += 1
+    }
+    out.push("networks:\n")
+    out.push("  pulse:\n")
+    out.push("    name: pulse\n")
+    out.push("# pulse-compose-eof ${c.name}\n")
+    out
+}
+
+pub fn fixture_env(c: LiveContainer) -> str {
+    let out: str = ""
+    out.push("# Redacted fixture env for ${c.name}\n")
+    out.push("PUID=1000\n")
+    out.push("PGID=1000\n")
+    out.push("TZ=America/Chicago\n")
+    out.push("USERNAME=demo-admin\n")
+    out.push("PASSWORD=********\n")
+    out.push("API_KEY=********\n")
+    out.push("PUBLIC_URL=https://${c.name}.lab.arpa/very/long/path/that/must/wrap/inside/the/env/reader/without/clipping\n")
+    let i: u64 = 1
+    while i <= 24 {
+        out.push("# env-line $i keeps the redacted .env reader long enough to scroll.\n")
+        i += 1
+    }
+    out.push("# pulse-env-eof ${c.name}\n")
+    out
+}
+
+pub fn fixture_logs(c: LiveContainer) -> str {
+    let out: str = ""
+    out.push("${c.name} fixture log\n")
+    out.push("image ${c.image}\n")
+    out.push("status ${c.status}\n")
+    let i: u64 = 1
+    while i <= 80 {
+        out.push("2026-12-26T03:00:${i}Z ${c.name} health probe ok line $i https://logs.lab.arpa/${c.name}/very/long/path/that/must/wrap/inside/the/reader\n")
+        i += 1
+    }
+    out.push("pulse-logs-eof ${c.name}\n")
+    out
+}
+
+pub fn container_alert(state: str, status: str) -> str {
+    if state == "restarting" || status.contains("Restarting") { return "warn" }
+    if state == "exited" || state == "dead" || status.contains("Exited (1)") { return "error" }
+    if state == "running" { return "" }
+    if state == "stopped" { return "warn" }
+    "warn"
+}

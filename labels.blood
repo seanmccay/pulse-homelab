@@ -1,0 +1,30 @@
+namespace pulse
+
+pub fn label_get(labels: Vec<(str, str)>, key: str) -> str {
+    for pair in labels {
+        if pair.0 == key { return pair.1.clone() }
+    }
+    ""
+}
+
+pub fn label_enabled(labels: Vec<(str, str)>) -> bool {
+    truthy(label_get(labels, "pulse.enable")) || truthy(label_get(labels, "homelab.enable"))
+}
+
+pub fn label_name(labels: Vec<(str, str)>, fallback: str) -> str {
+    let n = label_get(labels, "pulse.name")
+    if n.is_empty() { fallback } else { n }
+}
+
+pub fn download_vpn(name: str) -> bool {
+    let n = lower_ascii(name)
+    n.contains("gluetun") || n.contains("qbittorrent") || n.contains("sabnzbd") || n.contains("sonarr") || n.contains("radarr") || n.contains("prowlarr") || n.contains("byparr")
+}
+
+pub fn container_vpn(labels: Vec<(str, str)>, name: str) -> bool {
+    truthy(label_get(labels, "pulse.vpn")) || download_vpn(name)
+}
+
+pub fn vpn_gateway_container(name: str) -> bool {
+    lower_ascii(name).contains("gluetun")
+}

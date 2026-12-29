@@ -1,0 +1,3545 @@
+namespace pulse.ui
+
+enum Msg {
+    Tab { ix: u64 }
+    Search { text: str }
+    CatalogSearch { text: str }
+    ClearLauncherSearch
+    ClearCatalogSearch
+    ClearAppSearch
+    ToggleFilters
+    CloseFilters
+    ToggleFilter { name: str }
+    ClearFilters
+    AckHealth
+    ToggleCatalogFilters
+    CloseCatalogFilters
+    ToggleCatalogFilter { name: str }
+    ClearCatalogFilters
+    PickStack { id: str }
+    PickCatalog { id: str }
+    ToggleCatalogPick { id: str }
+    ToggleCatalogDetail { id: str }
+    CloseCatalogDetail
+    ClearCatalogPick
+    Subdomain { text: str }
+    ToggleInstallVpn
+    Action { name: str }
+    Inspect { pane: u64 }
+    Install
+    InstallOne { id: str }
+    InstallBatch
+    Refresh
+    DismissNotice
+    DismissActionError
+    ToggleToastDetail
+    OpenApp { url: str }
+    InspectApp { id: str, stack: str, category: str }
+    AppSearch { text: str }
+    PickApp { slug: str }
+    AppPane { pane: u64 }
+    AppField { field: str, text: str }
+    AppToggle { name: str }
+    AppAutosave { gen: u64 }
+    AppFlush
+    AppCreate
+    AppDeploy
+    AppAction { name: str }
+    AppDelete
+    AppConfirm
+    AppCancel
+    AppRollback { id: str }
+    AppRotate
+    AppEnvKey { text: str }
+    AppEnvVal { text: str }
+    AppEnvAdd
+    AppEnvDelete { key: str }
+    AppEnvSensitive { key: str }
+    AppLogKind { kind: str }
+    AppNewField { field: str, text: str }
+    AppNewMode { mode: str }
+    CopyText { kind: str }
+    ManageApp { slug: str }
+    VpnProvider { text: str }
+    VpnType { name: str }
+    VpnCountries { text: str }
+    VpnRegions { text: str }
+    VpnUser { text: str }
+    VpnPass { text: str }
+    VpnWgKey { text: str }
+    VpnWgAddr { text: str }
+    VpnAutosave { gen: u64 }
+    VpnFlush
+    VpnRestart
+    VpnRestartCancel
+    VpnRestartConfirm
+    RevealVpnSecret { which: str }
+    HideVpnSecret { which: str }
+    CopyVpnSecret { which: str }
+    AskServiceVpn { stack: str, service: str, via_vpn: bool }
+    CancelServiceVpn
+    ConfirmServiceVpn
+    RevealCred { id: str }
+    HideCred { id: str }
+    CopyCred { ix: u64 }
+    CopyFile { kind: str }
+}
+
+struct Model {
+    tab: u64 = 0
+    health: str = ""
+    apps: str = ""
+    stacks: str = ""
+    catalog: str = ""
+    stats: str = ""
+    service_stats: str = ""
+    vpn: str = ""
+    config: str = ""
+    logs: str = ""
+    search: str = ""
+    catalog_q: str = ""
+    catalog_picked: Vec<str> = []
+    filters_open: bool = false
+    filter_sel: Vec<str> = []
+    catalog_filters_open: bool = false
+    catalog_filter_sel: Vec<str> = []
+    stack_id: str = ""
+    catalog_id: str = ""
+    catalog_detail: str = ""
+    subdomain: str = ""
+    install_vpn: bool = false
+    inspect_pane: u64 = 0
+    pending: str = ""
+    notice: str = ""
+    toast_detail: bool = false
+    action_error: str = ""
+    action_error_stack: str = ""
+    action_error_summary: str = ""
+    action_busy: str = ""
+    vpn_cfg: str = ""
+    credentials: str = ""
+    vpn_dirty: bool = false
+    vpn_provider: str = ""
+    vpn_type: str = "openvpn"
+    vpn_countries: str = ""
+    vpn_regions: str = ""
+    vpn_user: str = ""
+    vpn_pass: str = ""
+    vpn_wg_key: str = ""
+    vpn_wg_addr: str = ""
+    vpn_media: bool = true
+    vpn_pass_set: bool = false
+    vpn_wg_set: bool = false
+    vpn_saved_provider: str = ""
+    vpn_saved_type: str = "openvpn"
+    vpn_saved_countries: str = ""
+    vpn_saved_regions: str = ""
+    vpn_saved_user: str = ""
+    vpn_saved_wg_addr: str = ""
+    vpn_saved_media: bool = true
+    vpn_edit_gen: u64 = 0
+    vpn_save_token: u64 = 0
+    vpn_save_status: str = ""
+    vpn_save_error: str = ""
+    vpn_save_field: str = ""
+    vpn_needs_restart: bool = false
+    vpn_restart_confirm: bool = false
+    vpn_restart_status: str = ""
+    vpn_restart_error: str = ""
+    vpn_secrets: str = ""
+    vpn_pass_reveal: bool = false
+    vpn_wg_reveal: bool = false
+    vpn_route_stack: str = ""
+    vpn_route_service: str = ""
+    vpn_route_on: bool = false
+    vpn_route_status: str = ""
+    cred_reveal: Vec<str> = []
+    reader_scroll: f32 = 0.0
+    reader_h: f32 = 0.0
+    hosted: str = ""
+    hosted_logs: str = ""
+    app_slug: str = ""
+    app_pane: u64 = 0
+    app_search: str = ""
+    app_creating: bool = false
+    app_log_kind: str = "runtime"
+    app_name: str = ""
+    app_mode: str = "local"
+    app_source: str = ""
+    app_image: str = ""
+    app_cport: str = "8080"
+    app_hport: str = "8501"
+    app_health: str = "/health"
+    app_mount: str = ""
+    app_tailscale: bool = false
+    app_domain: str = ""
+    app_env: str = "[]"
+    app_dirty: bool = false
+    app_edit_gen: u64 = 0
+    app_save_token: u64 = 0
+    app_save_status: str = ""
+    app_save_error: str = ""
+    app_save_field: str = ""
+    app_confirm: str = ""
+    app_confirm_id: str = ""
+    app_env_key: str = ""
+    app_env_val: str = ""
+    app_env_sensitive: bool = false
+    new_name: str = ""
+    new_mode: str = "local"
+    new_source: str = ""
+    new_image: str = ""
+    new_cport: str = "8080"
+    new_hport: str = ""
+    new_health: str = "/health"
+    new_mount: str = "/data"
+}
+
+priv fn jstr(c: std.json.Cursor, key: str) -> str {
+    try {
+        if c.get_field(key)? is .Some(f) { f.as_str()? } else { "" }
+    } catch { _ => "" }
+}
+
+priv fn ju64(c: std.json.Cursor, key: str) -> u64 {
+    try {
+        if c.get_field(key)? is .Some(f) { f.as_u64()? } else { 0 }
+    } catch { _ => 0 }
+}
+
+priv fn jbool(c: std.json.Cursor, key: str) -> bool {
+    try {
+        if c.get_field(key)? is .Some(f) { f.as_bool()? } else { false }
+    } catch { _ => false }
+}
+
+priv fn cursor_of(text: str) -> std.json.Cursor {
+    let raw: [u8] = text
+    std.json.Cursor.new(raw)
+}
+
+priv fn json_escape_ui(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' { out.push("\\\"") }
+        else if c == '\\' { out.push("\\\\") }
+        else if c == '\n' { out.push("\\n") }
+        else { out.push(ui_bytes_str([c])) }
+    }
+    out
+}
+
+priv fn vpn_form_json(s: Model) -> str {
+    let media = if s.vpn_media { "true" } else { "false" }
+    "{\"provider\":\"${json_escape_ui(s.vpn_provider)}\",\"vpn_type\":\"${json_escape_ui(s.vpn_type)}\",\"server_countries\":\"${json_escape_ui(s.vpn_countries)}\",\"server_regions\":\"${json_escape_ui(s.vpn_regions)}\",\"openvpn_user\":\"${json_escape_ui(s.vpn_user)}\",\"openvpn_password\":\"${json_escape_ui(s.vpn_pass)}\",\"wireguard_private_key\":\"${json_escape_ui(s.vpn_wg_key)}\",\"wireguard_addresses\":\"${json_escape_ui(s.vpn_wg_addr)}\",\"media_via_vpn\":$media,\"restart\":false}"
+}
+
+pub fn hydrate_vpn_form(mut s: Model) {
+    if s.vpn_dirty { return }
+    if s.vpn_cfg.is_empty() { return }
+    let c = cursor_of(s.vpn_cfg)
+    s.vpn_provider = jstr(c, "provider")
+    let vpn_type = jstr(c, "vpn_type")
+    s.vpn_type = if vpn_type.is_empty() { "openvpn" } else { vpn_type }
+    s.vpn_countries = jstr(c, "server_countries")
+    s.vpn_regions = jstr(c, "server_regions")
+    s.vpn_user = jstr(c, "openvpn_user")
+    s.vpn_wg_addr = jstr(c, "wireguard_addresses")
+    s.vpn_media = jbool(c, "media_via_vpn")
+    s.vpn_pass_set = jbool(c, "openvpn_password_set")
+    s.vpn_wg_set = jbool(c, "wireguard_private_key_set")
+    s.vpn_pass = ""
+    s.vpn_wg_key = ""
+    vpn_snapshot_saved(mut s)
+}
+
+priv fn vpn_snapshot_saved(mut s: Model) {
+    s.vpn_saved_provider = s.vpn_provider.clone()
+    s.vpn_saved_type = s.vpn_type.clone()
+    s.vpn_saved_countries = s.vpn_countries.clone()
+    s.vpn_saved_regions = s.vpn_regions.clone()
+    s.vpn_saved_user = s.vpn_user.clone()
+    s.vpn_saved_wg_addr = s.vpn_wg_addr.clone()
+    s.vpn_saved_media = s.vpn_media
+}
+
+priv fn vpn_form_changed(s: Model) -> bool {
+    if s.vpn_provider != s.vpn_saved_provider { return true }
+    if s.vpn_type != s.vpn_saved_type { return true }
+    if s.vpn_countries != s.vpn_saved_countries { return true }
+    if s.vpn_regions != s.vpn_saved_regions { return true }
+    if s.vpn_user != s.vpn_saved_user { return true }
+    if s.vpn_wg_addr != s.vpn_saved_wg_addr { return true }
+    if s.vpn_media != s.vpn_saved_media { return true }
+    if !s.vpn_pass.is_empty() { return true }
+    if !s.vpn_wg_key.is_empty() { return true }
+    false
+}
+
+priv fn vpn_begin_save(mut s: Model) {
+    if locked_of(s) { return }
+    if !vpn_form_changed(s) {
+        s.vpn_dirty = false
+        return
+    }
+    if s.vpn_save_status == "saving" {
+        s.vpn_dirty = true
+        return
+    }
+    s.vpn_dirty = true
+    s.vpn_save_status = "saving"
+    s.vpn_save_error = ""
+    s.vpn_save_token = s.vpn_edit_gen
+    s.pending = "vpn-save:${ui_u64_str(s.vpn_save_token)}:${vpn_form_json(s)}"
+}
+
+pub fn flush_vpn_save(mut s: Model) {
+    vpn_begin_save(mut s)
+}
+
+pub fn hydrate_vpn_feedback(mut s: Model, text: str) {
+    if text.trim().is_empty() { return }
+    let c = cursor_of(text)
+    let kind = jstr(c, "kind")
+    if kind == "save" {
+        let status = jstr(c, "status")
+        let gen = ju64(c, "gen")
+        if status == "saved" {
+            s.vpn_save_error = ""
+            if gen == s.vpn_save_token && s.vpn_edit_gen == s.vpn_save_token {
+                s.vpn_pass = ""
+                s.vpn_wg_key = ""
+                vpn_snapshot_saved(mut s)
+                s.vpn_dirty = false
+                s.vpn_save_status = "saved"
+                s.vpn_needs_restart = true
+                s.vpn_restart_status = ""
+                s.vpn_restart_error = ""
+            } else {
+                s.vpn_save_status = ""
+                vpn_begin_save(mut s)
+            }
+        } else if status == "err" {
+            s.vpn_save_status = "err"
+            s.vpn_save_error = jstr(c, "error")
+            s.vpn_dirty = true
+        } else if status == "fade" {
+            if (gen == 0 || gen == s.vpn_save_token) && s.vpn_save_status == "saved" {
+                s.vpn_save_status = ""
+            }
+        }
+    } else if kind == "restart" {
+        let status = jstr(c, "status")
+        if status == "restarted" {
+            s.vpn_restart_status = "restarted"
+            s.vpn_restart_error = ""
+            s.vpn_restart_confirm = false
+            s.vpn_needs_restart = false
+        } else if status == "err" {
+            s.vpn_restart_status = "err"
+            s.vpn_restart_error = jstr(c, "error")
+        } else if status == "fade" {
+            if s.vpn_restart_status == "restarted" { s.vpn_restart_status = "" }
+        }
+    }
+}
+
+pub fn hydrate_action_error(mut s: Model, text: str) {
+    if text.trim().is_empty() {
+        s.action_error = ""
+        s.action_error_stack = ""
+        s.action_error_summary = ""
+        return
+    }
+    let c = cursor_of(text)
+    s.action_error_stack = jstr(c, "stack")
+    s.action_error_summary = jstr(c, "summary")
+    s.action_error = jstr(c, "detail")
+    if s.action_error.is_empty() { s.action_error = text.clone() }
+    if s.action_error_summary.is_empty() { s.action_error_summary = "Action failed" }
+}
+
+priv fn cred_shown(s: Model, id: str) -> bool {
+    s.cred_reveal.contains(id)
+}
+
+priv fn ui_bytes_str(b: [u8]) -> str {
+    std.text.from_utf8_slice(b) ?? ""
+}
+
+priv fn lower_ascii_ui(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 'A' && c <= 'Z' { out.push(ui_bytes_str([c + 32])) }
+        else { out.push(ui_bytes_str([c])) }
+    }
+    out
+}
+
+priv fn matches_search(hay: str, q: str) -> bool {
+    q.is_empty() || lower_ascii_ui(hay).contains(lower_ascii_ui(q))
+}
+
+priv fn cat_ok(filter: str, cat: str) -> bool {
+    if filter.is_empty() || filter == "all" { return true }
+    canon_category_ui(filter) == canon_category_ui(cat)
+}
+
+priv fn canon_category_ui(raw: str) -> str {
+    let c = lower_ascii_ui(raw.trim())
+    if c == "download" || c == "downloads" { return "downloads" }
+    if c == "photo" || c == "photos" { return "photos" }
+    if c == "file" || c == "files" { return "files" }
+    c
+}
+
+priv fn category_label_ui(cat: str) -> str {
+    let c = canon_category_ui(cat)
+    if c == "media" { return "Media" }
+    if c == "downloads" { return "Downloads" }
+    if c == "photos" { return "Photos" }
+    if c == "files" { return "Files" }
+    if c == "network" { return "Network" }
+    if c == "system" { return "System" }
+    if c == "dns" { return "DNS" }
+    if c == "privacy" { return "Privacy" }
+    if c == "tools" { return "Tools" }
+    if c == "productivity" { return "Productivity" }
+    if c == "games" { return "Games" }
+    if c == "automation" { return "Automation" }
+    if c == "documents" { return "Documents" }
+    if c == "cloud" { return "Cloud" }
+    if c == "development" { return "Development" }
+    if c == "communication" { return "Communication" }
+    if c == "custom" { return "Custom" }
+    if c == "custom-app" { return "Custom app" }
+    if c == "discovered" { return "Discovered" }
+    if c.is_empty() { return "Other" }
+    cat.clone()
+}
+
+priv fn filter_has(sel: Vec<str>, name: str) -> bool {
+    sel.contains(name)
+}
+
+priv fn filter_toggle_sel(sel: Vec<str>, name: str) -> Vec<str> {
+    let next: Vec<str> = []
+    let found = false
+    for item in sel {
+        if item == name { found = true }
+        else { next.push(item.clone()) }
+    }
+    if !found { next.push(name.clone()) }
+    next
+}
+
+priv fn vpn_plain(text: str) -> str {
+    let t = text.trim()
+    if t.starts_with("{") || t.starts_with("[") { return "" }
+    t.clone()
+}
+
+priv fn vpn_detail_line(text: str, ok: bool) -> str {
+    let t = text.trim()
+    if t.starts_with("{") || t.starts_with("[") {
+        if t.contains("running") || t.contains("connected") {
+            if ok { return "" }
+            return "Running"
+        }
+        return ""
+    }
+    if t == "Tunnel connected" || t == "running" || t == "Running" {
+        if ok { return "" }
+        return "Running"
+    }
+    t.clone()
+}
+
+priv fn vpn_dependent_ok(name: str) -> bool {
+    let n = lower_ascii_ui(name)
+    !n.is_empty() && !n.contains("gluetun")
+}
+
+priv fn txt(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text_box(key, text, .Fill, .Hug, ui.StyleId.none())
+}
+
+priv fn ink(r: u8, g: u8, b: u8) -> ui.Color {
+    ui.Color.srgb(r, g, b, 1.0)
+}
+
+priv fn glyph(mut v: ui.View<Msg>, key: str, symbol: str, box: f32) {
+    v.system_symbol(key, symbol, box, box * 0.72, 2u8, ui.IconTint.StyleInk)
+}
+
+priv fn pulse_label_w(mut v: ui.View<Msg>, label: str, font: ui.Font) -> f32 {
+    let measured = v.measure_text(label, font)
+    let step: f32 = 7.6
+    let fallback: f32 = step * label.len().to_f32()
+    if measured > fallback { measured } else { fallback }
+}
+
+priv fn pulse_btn_w(mut v: ui.View<Msg>, label: str, icon: str, font: ui.Font, bordered: bool) -> f32 {
+    let icon_w = if icon.is_empty() { 0.0 } else { 26.0 }
+    let border = if bordered { 2.0 } else { 0.0 }
+    pulse_label_w(mut v, label, font) + icon_w + 24.0 + border + 4.0
+}
+
+priv fn pulse_btn(mut v: ui.View<Msg>, key: str, label: str, icon: str, kind: str, disabled: bool, h: f32, move msg: Msg) {
+    let font = ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center)
+    let bordered = kind == "secondary" || kind == "open"
+    let w = pulse_btn_w(mut v, label, icon, font, bordered)
+    let bg = if kind == "primary" { ink(196u8, 42u8, 64u8) }
+        else if kind == "secondary" { ink(28u8, 32u8, 40u8) }
+        else if kind == "open" { ui.Color.clear() }
+        else { ui.Color.clear() }
+    let fg = if kind == "primary" { ink(255u8, 244u8, 246u8) }
+        else if kind == "open" { ink(255u8, 196u8, 204u8) }
+        else { ink(232u8, 236u8, 242u8) }
+    let hover = if kind == "primary" { ink(168u8, 28u8, 48u8) }
+        else if kind == "open" { ink(56u8, 16u8, 24u8) }
+        else if kind == "secondary" { ink(42u8, 36u8, 46u8) }
+        else { ink(28u8, 24u8, 30u8) }
+    let border = if kind == "secondary" { ink(78u8, 86u8, 102u8) }
+        else if kind == "open" { ink(72u8, 42u8, 52u8) }
+        else { ui.Color.clear() }
+    let hit = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8)
+        bg: .Some(bg)
+        hover_bg: .Some(if disabled { bg } else { hover })
+        pressed_bg: .Some(if disabled { bg } else { hover })
+        border_w: if bordered { 1.0 } else { 0.0 }
+        border: .Some(border)
+        radius: 6.0
+        pad: ui.Insets.zero()
+        color: .Some(ui.Color.clear())
+        opacity: if disabled { 0.45 } else { 1.0 }
+    })
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        if disabled {
+            let _ = move msg
+            v.row("hit", ui.Box { w: .Fill, h: .Fill, style: hit }) { mut v =>
+                v.describe(ui.DISABLED, label)
+            }
+        } else {
+            v.button_box("hit", label, .Fill, .Fill, hit, move msg)
+        }
+        let vis = v.style(ui.Style { opacity: if disabled { 0.45 } else { 1.0 } })
+        v.row("vis", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 0.0), style: vis }) { mut v =>
+            v.decorative()
+            if !icon.is_empty() {
+                v.stack("ico-slot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.system_symbol("ico", icon, 16.0, 14.0, 2u8, ui.IconTint.Color { color: fg })
+                }
+            }
+            let lab = v.style(ui.Style.plain().with_font(font).with_color(fg))
+            v.text_box("lbl", label, .Hug, .Hug, lab)
+        }
+    }
+}
+
+priv fn side_txt(mut v: ui.View<Msg>, key: str, text: str, pt: f32, bold: bool) {
+    let face = if bold { ui.FACE_BOLD } else { ui.FACE_MEDIUM }
+    let st = v.style(ui.Style.plain().with_font(ui.Font.sized(pt, face)).with_color(ink(255u8, 232u8, 234u8)))
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+priv fn mute_txt(mut v: ui.View<Msg>, key: str, text: str) {
+    let st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(ink(214u8, 154u8, 160u8)))
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+priv fn wrap_long_word(mut v: ui.View<Msg>, word: str, font: ui.Font, max_w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    if word.is_empty() { return out }
+    if v.measure_text(word, font) <= max_w {
+        out.push(word.clone())
+        return out
+    }
+    let start: u64 = 0
+    while start < word.len() {
+        let n = word.len()
+        let last_ok = start
+        while n > start {
+            let cut = word.floor_char_boundary(n)
+            if cut <= start { break }
+            if v.measure_text(word[start..cut].clone(), font) <= max_w {
+                last_ok = cut
+                break
+            }
+            n -= 1
+        }
+        let stop = if last_ok <= start {
+            let next = word.floor_char_boundary(start + 1)
+            if next <= start { word.len() } else { next }
+        } else { last_ok }
+        out.push(word[start..stop].clone())
+        start = stop
+    }
+    out
+}
+
+priv fn wrap_words(mut v: ui.View<Msg>, text: str, font: ui.Font, max_w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    if text.is_empty() {
+        out.push("")
+        return out
+    }
+    let line = ""
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        if v.measure_text(word, font) > max_w {
+            if !line.is_empty() {
+                out.push(line.clone())
+                line = ""
+            }
+            let parts = wrap_long_word(mut v, word, font, max_w)
+            let pi: u64 = 0
+            while pi < parts.len() {
+                let .Some(part) = parts.get_cloned(pi) else { break }
+                if pi + 1 < parts.len() { out.push(part) }
+                else { line = part }
+                pi += 1
+            }
+            continue
+        }
+        let candidate = if line.is_empty() { word.clone() } else {
+            let c = line.clone()
+            c.push(" ")
+            c.push(word)
+            c
+        }
+        if line.is_empty() || v.measure_text(candidate, font) <= max_w { line = candidate }
+        else {
+            out.push(line.clone())
+            line = word.clone()
+        }
+    }
+    if !line.is_empty() || out.is_empty() { out.push(line) }
+    out
+}
+
+priv fn clamp_lines(mut v: ui.View<Msg>, lines: Vec<str>, font: ui.Font, max_w: f32, max_lines: u64) -> Vec<str> {
+    if max_lines == 0 || lines.len() <= max_lines { return lines.clone() }
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i + 1 < max_lines {
+        let .Some(line) = lines.get_cloned(i) else { break }
+        out.push(line)
+        i += 1
+    }
+    let rest = ""
+    let j = max_lines - 1
+    while j < lines.len() {
+        let .Some(line) = lines.get_cloned(j) else { break }
+        if !rest.is_empty() { rest.push(" ") }
+        rest.push(line)
+        j += 1
+    }
+    out.push(fit_text(mut v, rest, font, max_w))
+    out
+}
+
+priv fn draw_text_lines(mut v: ui.View<Msg>, key: str, lines: Vec<str>, line_h: f32, st: ui.StyleId) {
+    let i: u64 = 0
+    for line in lines {
+        v.text_box("$key-$i", line, .Fill, .Fixed { pt: line_h }, st)
+        i += 1
+    }
+}
+
+priv fn catalog_pane_width(view_w: f32) -> f32 {
+    let mobile = mobile_view(view_w)
+    let side = if mobile { 148.0 } else { 236.0 }
+    let pad = if mobile { 20.0 } else { 40.0 }
+    let content = view_w - 4.0 - side - 1.0 - pad
+    if content > 120.0 { content } else { 120.0 }
+}
+
+priv fn catalog_col_width(view_w: f32, cols: u64) -> f32 {
+    let n = if cols < 1 { 1 } else { cols }
+    let gaps = 8.0 * (n - 1).to_f32()
+    let w = (catalog_pane_width(view_w) - gaps) / n.to_f32()
+    if w > 80.0 { w } else { 80.0 }
+}
+
+priv fn catalog_span_width(col_w: f32, span: u64) -> f32 {
+    let n = if span < 1 { 1 } else { span }
+    col_w * n.to_f32() + 8.0 * (n - 1).to_f32()
+}
+
+priv fn catalog_expand_span(cols: u64) -> u64 {
+    if cols <= 1 { 1 } else { 2 }
+}
+
+priv fn catalog_desc_font() -> ui.Font {
+    ui.Font.sized(11.0, ui.FACE_REGULAR)
+}
+
+priv fn catalog_expand_desc_font() -> ui.Font {
+    ui.Font.sized(13.0, ui.FACE_REGULAR)
+}
+
+priv fn catalog_inner_width(card_w: f32) -> f32 {
+    if card_w > 24.0 { card_w - 16.0 } else { 24.0 }
+}
+
+priv fn catalog_desc_lines(mut v: ui.View<Msg>, desc: str, card_w: f32, clamp: bool) -> Vec<str> {
+    let font = if clamp { catalog_desc_font() } else { catalog_expand_desc_font() }
+    let text = if desc.is_empty() { "No description" } else { desc.clone() }
+    let lines = wrap_words(mut v, text, font, catalog_inner_width(card_w))
+    if clamp { clamp_lines(mut v, lines, font, catalog_inner_width(card_w), 3) } else { lines }
+}
+
+priv fn catalog_link_flags(s: Model, id: str) -> (bool, bool) {
+    let homepage = false
+    let github = false
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == id {
+                    homepage = !jstr(el, "homepage").is_empty()
+                    github = !jstr(el, "github").is_empty()
+                    break
+                }
+            }
+        }
+    } catch { _ => () }
+    (homepage, github)
+}
+
+priv struct CatPlace {
+    id: str
+    row: u64
+    col: u64
+    span: u64
+}
+
+priv fn catalog_slot_free(places: Vec<CatPlace>, row: u64, col: u64, span: u64, cols: u64) -> bool {
+    if span == 0 || col + span > cols { return false }
+    let i: u64 = 0
+    while i < places.len() {
+        let .Some(p) = places.get_cloned(i) else { break }
+        if p.row == row && !(col + span <= p.col || p.col + p.span <= col) { return false }
+        i += 1
+    }
+    true
+}
+
+priv fn catalog_pack(ids: Vec<str>, detail: str, cols: u64) -> Vec<CatPlace> {
+    let places: Vec<CatPlace> = []
+    let n = if cols < 1 { 1 } else { cols }
+    let expand_span = catalog_expand_span(n)
+    for id in ids {
+        let span = if id == detail { expand_span } else { 1 }
+        let row: u64 = 0
+        let placed = false
+        while !placed {
+            let col: u64 = 0
+            while col + span <= n {
+                if catalog_slot_free(places, row, col, span, n) {
+                    places.push(CatPlace { id: id.clone(), row: row, col: col, span: span })
+                    placed = true
+                    break
+                }
+                col += 1
+            }
+            if !placed { row += 1 }
+        }
+    }
+    places
+}
+
+priv fn catalog_place_at(places: Vec<CatPlace>, row: u64, col: u64) -> CatPlace {
+    let i: u64 = 0
+    while i < places.len() {
+        let .Some(p) = places.get_cloned(i) else { break }
+        if p.row == row && p.col == col { return p }
+        i += 1
+    }
+    CatPlace { id: "", row: row, col: col, span: 0 }
+}
+
+priv fn catalog_max_row(places: Vec<CatPlace>) -> u64 {
+    let m: u64 = 0
+    let i: u64 = 0
+    while i < places.len() {
+        let .Some(p) = places.get_cloned(i) else { break }
+        if p.row > m { m = p.row }
+        i += 1
+    }
+    m
+}
+
+priv fn catalog_card_compact_h(s: Model, mut v: ui.View<Msg>, id: str, col_w: f32, narrow: bool) -> f32 {
+    let lines = catalog_desc_lines(mut v, catalog_desc_of(s, id), col_w, true).len()
+    let badge_below = catalog_badge_below(mut v, catalog_name_of(s, id), catalog_cat_of(s, id), col_w, narrow)
+    catalog_compact_height(lines, badge_below)
+}
+
+priv fn catalog_row_height(s: Model, mut v: ui.View<Msg>, places: Vec<CatPlace>, row: u64, detail: str, col_w: f32, narrow: bool) -> f32 {
+    let h: f32 = 0.0
+    let i: u64 = 0
+    while i < places.len() {
+        let .Some(p) = places.get_cloned(i) else { break }
+        if p.row == row {
+            let slot_w = catalog_span_width(col_w, p.span)
+            let card_h = if p.id == detail {
+                catalog_expand_height(s, mut v, p.id, catalog_desc_of(s, p.id), slot_w, narrow)
+            } else {
+                catalog_card_compact_h(s, mut v, p.id, col_w, narrow)
+            }
+            if card_h > h { h = card_h }
+        }
+        i += 1
+    }
+    if h > 0.0 { h } else { catalog_compact_height(1, false) }
+}
+
+priv fn catalog_desc_of(s: Model, id: str) -> str {
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == id { return jstr(el, "description") }
+            }
+        }
+        ""
+    } catch { _ => "" }
+}
+
+priv fn catalog_title_font() -> ui.Font {
+    ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+}
+
+priv fn catalog_header_lead() -> f32 {
+    18.0 + 8.0 + 24.0 + 8.0
+}
+
+priv fn catalog_title_budget(mut v: ui.View<Msg>, card_w: f32, cat: str, narrow: bool, badge_beside: bool) -> f32 {
+    let trail = if narrow {
+        pulse_btn_w(mut v, "Info", "", ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), false) + 8.0
+    } else if badge_beside {
+        chip_width(mut v, catalog_cat_title(cat)) + 8.0
+    } else { 0.0 }
+    let budget = catalog_inner_width(card_w) - catalog_header_lead() - trail - 4.0
+    if budget > 28.0 { budget } else { 28.0 }
+}
+
+priv fn catalog_badge_below(mut v: ui.View<Msg>, name: str, cat: str, card_w: f32, narrow: bool) -> bool {
+    if narrow { return false }
+    v.measure_text(name, catalog_title_font()) > catalog_title_budget(mut v, card_w, cat, narrow, true)
+}
+
+priv fn catalog_title_shown(mut v: ui.View<Msg>, name: str, cat: str, card_w: f32, narrow: bool) -> str {
+    let badge_beside = !catalog_badge_below(mut v, name, cat, card_w, narrow)
+    fit_text(mut v, name, catalog_title_font(), catalog_title_budget(mut v, card_w, cat, narrow, badge_beside))
+}
+
+priv fn catalog_line_stack_h(lines: u64, line_h: f32, gap: f32) -> f32 {
+    let n = if lines < 1 { 1 } else { lines }
+    n.to_f32() * line_h + (n - 1).to_f32() * gap
+}
+
+priv fn catalog_compact_height(lines: u64, badge_below: bool) -> f32 {
+    let n = if lines < 1 { 1 } else if lines > 3 { 3 } else { lines }
+    let badge = if badge_below { 24.0 } else { 0.0 }
+    let wrap = if n > 1 { 4.0 } else { 0.0 }
+    74.0 + badge + wrap + catalog_line_stack_h(n, 14.0, 4.0)
+}
+
+priv fn catalog_images_of(s: Model, id: str) -> str {
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == id { return catalog_json_images(el) }
+            }
+        }
+        ""
+    } catch { _ => "" }
+}
+
+priv fn catalog_name_of(s: Model, id: str) -> str {
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == id { return jstr(el, "name") }
+            }
+        }
+        ""
+    } catch { _ => "" }
+}
+
+priv fn catalog_cat_of(s: Model, id: str) -> str {
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == id { return jstr(el, "category") }
+            }
+        }
+        ""
+    } catch { _ => "" }
+}
+
+priv fn catalog_image_lines(mut v: ui.View<Msg>, images: str, card_w: f32) -> Vec<str> {
+    let tag = catalog_image_tag(images)
+    wrap_words(mut v, tag, ui.Font.sized(12.0, ui.FACE_REGULAR), catalog_inner_width(card_w))
+}
+
+priv fn catalog_expand_height(s: Model, mut v: ui.View<Msg>, id: str, desc: str, card_w: f32, narrow: bool) -> f32 {
+    let desc_lines = catalog_desc_lines(mut v, desc, card_w, false)
+    let desc_n = if desc_lines.len() < 1 { 1 } else { desc_lines.len() }
+    let (homepage, github) = catalog_link_flags(s, id)
+    let images = catalog_images_of(s, id)
+    let h: f32 = 12.0 + 32.0 + 6.0
+    h += catalog_line_stack_h(desc_n, 16.0, 6.0) + 6.0
+    h += 20.0 + 6.0
+    if !images.is_empty() {
+        let img_n = catalog_image_lines(mut v, images, card_w).len()
+        let lines = if img_n < 1 { 1 } else { img_n }
+        h += 14.0 + 2.0 + catalog_line_stack_h(lines, 15.0, 2.0) + 6.0
+    }
+    h += 32.0 + 6.0
+    if narrow && (homepage || github) { h += 28.0 + 6.0 }
+    h += 28.0
+    h
+}
+
+priv fn catalog_image_tag(images: str) -> str {
+    if images.is_empty() { return "—" }
+    let first = images.split(", ")
+    let raw = if first.is_empty() { images.clone() } else { first[0].clone() }
+    let tag = image_ref_ui(raw)
+    if first.len() > 1 { "$tag +${first.len() - 1}" } else { tag }
+}
+
+priv fn catalog_kv(mut v: ui.View<Msg>, key: str, label: str, value: str) {
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 2.0 }) { mut v =>
+        mute_txt(mut v, "$key-l", label)
+        txt(mut v, "$key-v", if value.is_empty() { "—" } else { value.clone() })
+    }
+}
+
+priv fn catalog_detail_image(mut v: ui.View<Msg>, images: str, card_w: f32) {
+    if images.is_empty() { return }
+    let img_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(ink(232u8, 236u8, 242u8)))
+    let lines = catalog_image_lines(mut v, images, card_w)
+    v.col("image", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        mute_txt(mut v, "image-l", "Image")
+        draw_text_lines(mut v, "image-v", lines, 15.0, img_st)
+        v.describe(0u8, images)
+    }
+}
+
+priv fn fit_text(mut v: ui.View<Msg>, text: str, font: ui.Font, max_w: f32) -> str {
+    if text.is_empty() || max_w <= 12.0 { return text.clone() }
+    if v.measure_text(text, font) <= max_w { return text.clone() }
+    let n = text.len()
+    while n > 1 {
+        n -= 1
+        let cut = text.floor_char_boundary(n)
+        if cut == 0 { break }
+        let candidate = text[0..cut].clone()
+        candidate.push("…")
+        if v.measure_text(candidate, font) <= max_w { return candidate }
+    }
+    "…"
+}
+
+priv fn chip_width(mut v: ui.View<Msg>, label: str) -> f32 {
+    let font = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+    let measured = v.measure_text(label, font)
+    let text_w = if measured > 1.0 { measured } else { 6.2 * label.len().to_f32() }
+    text_w + 22.0
+}
+
+priv fn launcher_name_budget(mut v: ui.View<Msg>, narrow: bool, health: str) -> f32 {
+    let view_w = v.width()
+    let cols = card_column_count(view_w).to_f32()
+    let side = if narrow { 148.0 } else { 236.0 }
+    let pad = if narrow { 20.0 } else { 40.0 }
+    let content = view_w - 4.0 - side - 1.0 - pad
+    let card = (content - 8.0 * (cols - 1.0)) / cols
+    let inner = card - 16.0
+    let open_w = pulse_btn_w(mut v, "Open", "external-link", ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), true)
+    let badge_w = if narrow { 0.0 } else { chip_width(mut v, pretty_status(health)) }
+    let gaps = if narrow { 16.0 } else { 32.0 }
+    let spacer = if narrow { 0.0 } else { 8.0 }
+    let painted = inner - 24.0 - open_w - badge_w - gaps - spacer - 2.0
+    let scale = if narrow { 1.05 } else { 1.48 }
+    let budget = painted * scale
+    if budget > 28.0 { budget } else { 28.0 }
+}
+
+priv fn ellipsize_ui(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let cut = if max > 1 { max - 1 } else { 0 }
+    let safe = s.floor_char_boundary(cut)
+    let out = s[0..safe].clone()
+    out.push("…")
+    out
+}
+
+priv fn icon_key(el_icon: str, fallback: str) -> str {
+    if el_icon.is_empty() { fallback.clone() } else { el_icon.clone() }
+}
+
+priv fn notice_tone(s: str) -> str {
+    if s.starts_with("err:") { "err" }
+    else if s.starts_with("warn:") { "warn" }
+    else { "ok" }
+}
+
+priv fn notice_body(s: str) -> str {
+    if s.starts_with("err:") && s.len() > 4 { s[4..s.len()].clone() }
+    else if s.starts_with("warn:") && s.len() > 5 { s[5..s.len()].clone() }
+    else if s.starts_with("ok:") && s.len() > 3 { s[3..s.len()].clone() }
+    else { s.clone() }
+}
+
+priv fn looks_like_image_ui(text: str) -> bool {
+    let s = lower_ascii_ui(text)
+    s.contains("sha256:") || (s.contains("/") && (s.contains(":") || s.contains("@")))
+}
+
+priv fn looks_like_uptime_ui(text: str) -> bool {
+    text.starts_with("Up ") || text.starts_with("Restarting") || text.starts_with("Exited") || text.starts_with("Created")
+}
+
+priv fn launcher_line(description: str, cpu: str, mem: str, health: str) -> str {
+    if !description.is_empty() && !looks_like_image_ui(description) && !looks_like_uptime_ui(description) { return description.clone() }
+    if !cpu.is_empty() && cpu != "—" && !mem.is_empty() && !looks_like_uptime_ui(mem) { return "$cpu · $mem" }
+    if !mem.is_empty() && !looks_like_image_ui(mem) && !looks_like_uptime_ui(mem) { return mem.clone() }
+    if !health.is_empty() { return pretty_status(health) }
+    "Running"
+}
+
+priv fn launcher_service_key(id: str, icon: str) -> str {
+    let raw = lower_ascii_ui(if icon.is_empty() { id.clone() } else { icon.clone() })
+    let key = if raw.starts_with("sb-") && raw.len() > 3 { raw[3..raw.len()].clone() } else { raw }
+    if key == "jellyfin" || key == "jellyfin-media" || key.ends_with("jellyfin") { return "jellyfin" }
+    if key == "sonarr" || key.ends_with("sonarr") { return "sonarr" }
+    if key == "radarr" || key.ends_with("radarr") { return "radarr" }
+    if key == "prowlarr" || key.ends_with("prowlarr") { return "prowlarr" }
+    if key == "qbittorrent" || key.ends_with("qbittorrent") { return "qbittorrent" }
+    let id_key = lower_ascii_ui(id)
+    if id_key.contains("jellyfin") { return "jellyfin" }
+    if id_key.contains("sonarr") { return "sonarr" }
+    if id_key.contains("radarr") { return "radarr" }
+    if id_key.contains("prowlarr") { return "prowlarr" }
+    if id_key.contains("qbittorrent") { return "qbittorrent" }
+    ""
+}
+
+priv fn launcher_service_summary(stats_json: str, id: str, icon: str) -> str {
+    let want = launcher_service_key(id, icon)
+    if want.is_empty() || stats_json.trim().is_empty() { return "" }
+    try {
+        if cursor_of(stats_json).get_field("services")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == want && jbool(el, "ok") {
+                    let summary = jstr(el, "summary")
+                    if !summary.is_empty() { return summary }
+                }
+            }
+        }
+        ""
+    } catch { _ => "" }
+}
+
+priv fn pretty_status(raw: str) -> str {
+    if raw == "healthy" || raw == "Healthy" { return "Healthy" }
+    if raw == "running" || raw == "Running" { return "Running" }
+    if raw == "restarting" || raw == "Restarting" { return "Restarting" }
+    if raw == "stopped" || raw == "Stopped" { return "Stopped" }
+    if raw == "exited" || raw == "Exited" { return "Exited" }
+    if raw == "dead" || raw == "Dead" { return "Dead" }
+    if raw == "unhealthy" || raw == "Unhealthy" { return "Unhealthy" }
+    if raw.is_empty() { return "Unknown" }
+    raw.clone()
+}
+
+priv fn chip_colors(tone: ui.kit.BadgeTone) -> (ui.Color, ui.Color, ui.Color) {
+    match tone {
+        ui.kit.BadgeTone.Ok => (ink(18u8, 48u8, 34u8), ink(52u8, 168u8, 110u8), ink(186u8, 242u8, 210u8))
+        ui.kit.BadgeTone.Warn => (ink(52u8, 36u8, 14u8), ink(196u8, 140u8, 48u8), ink(255u8, 226u8, 170u8))
+        ui.kit.BadgeTone.Danger => (ink(56u8, 16u8, 22u8), ink(196u8, 42u8, 58u8), ink(255u8, 206u8, 212u8))
+        ui.kit.BadgeTone.Accent => (ink(56u8, 16u8, 24u8), ink(196u8, 42u8, 64u8), ink(255u8, 214u8, 220u8))
+        ui.kit.BadgeTone.Link => (ink(16u8, 36u8, 52u8), ink(64u8, 148u8, 196u8), ink(196u8, 230u8, 255u8))
+        ui.kit.BadgeTone.Neutral => (ink(32u8, 36u8, 44u8), ink(78u8, 86u8, 102u8), ink(214u8, 220u8, 230u8))
+    }
+}
+
+priv fn chip(mut v: ui.View<Msg>, key: str, label: str, tone: ui.kit.BadgeTone) {
+    let (bg, border, fg) = chip_colors(tone)
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        border: .Some(border)
+        border_w: 1.0
+        radius: 999.0
+        corners: .Capsule
+        pad: ui.Insets.xy(10.0, 0.0)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        let text_st = v.style(ui.Style {
+            font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+            color: .Some(fg)
+            text_align: .Some(ui.TextAlign.Center)
+            text_trim: ui.TextTrim.Cap
+        })
+        v.text_box("label", label, .Hug, .Hug, text_st)
+    }
+}
+
+priv fn image_digest_ui(image: str) -> str {
+    let marker = "@sha256:"
+    if image.contains(marker) {
+        let parts = image.split(marker)
+        if parts.len() >= 2 { return "sha256:${parts[1]}" }
+    }
+    if image.starts_with("sha256:") { return image.clone() }
+    ""
+}
+
+priv fn image_ref_ui(image: str) -> str {
+    let marker = "@sha256:"
+    if image.contains(marker) {
+        let parts = image.split(marker)
+        if parts.len() >= 1 { return parts[0].clone() }
+    }
+    if image.starts_with("sha256:") { return "image digest" }
+    image.clone()
+}
+
+priv fn brand_mark(mut v: ui.View<Msg>) {
+    let font = ui.Font { letter_spacing: 2.6, ..ui.Font.sized(24.0, ui.FACE_BOLD) }
+    let st = v.style(ui.Style {
+        font
+        color: .Some(ink(239u8, 35u8, 60u8))
+        shadow_blur: 10.0
+        shadow_dy: 1.0
+        shadow_alpha: 0.72
+    })
+    v.text_box("brand", "PULSE", .Fill, .Hug, st)
+}
+
+priv fn fmt_bytes(n: u64) -> str {
+    if n >= 1_000_000_000_000 { "${n / 1_000_000_000_000} TB" }
+    else if n >= 1_000_000_000 { "${n / 1_000_000_000} GB" }
+    else if n >= 1_000_000 { "${n / 1_000_000} MB" }
+    else { "$n B" }
+}
+
+priv fn ui_u64_str(n: u64) -> str {
+    let s: str = ""
+    std.text.push_u64(mut s, n)
+    s
+}
+
+priv const CODE_WRAP: u64 = 104
+
+priv fn reader_line_count(text: str) -> u64 {
+    let lines = text.lines()
+    if lines.is_empty() && !text.is_empty() { return 1 }
+    lines.len()
+}
+
+priv fn code_vis_rows(text: str) -> u64 {
+    let lines = text.lines()
+    if lines.is_empty() { return 1 }
+    let vis: u64 = 0
+    for i in 0..lines.len() {
+        vis += wrap_code_line(lines[i].clone(), CODE_WRAP).len()
+    }
+    vis
+}
+
+priv fn leading_spaces(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == ' ' { n += 1 }
+    n
+}
+
+priv fn space_pad(n: u64) -> str {
+    let s: str = ""
+    let i: u64 = 0
+    while i < n {
+        s.push(" ")
+        i += 1
+    }
+    s
+}
+
+priv fn wrap_code_line(line: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if line.is_empty() {
+        out.push("")
+        return out
+    }
+    let indent = leading_spaces(line)
+    let hang = if indent + 2 < width { indent + 2 } else { indent }
+    let start: u64 = 0
+    while start < line.len() {
+        let limit = if out.is_empty() { width } else if width > hang { width - hang } else { width }
+        let remain = line.len() - start
+        if remain <= limit {
+            let chunk = line[start..line.len()].clone()
+            if !out.is_empty() && hang > 0 && (chunk.is_empty() || chunk.byte(0) != ' ') {
+                let prefixed = space_pad(hang)
+                prefixed.push(chunk)
+                out.push(prefixed)
+            } else {
+                out.push(chunk)
+            }
+            break
+        }
+        let end = start + limit
+        let cut = end
+        let i = end
+        while i > start + 8 {
+            let c = line.byte(i - 1)
+            if c == ' ' || c == '/' || c == ':' || c == '-' || c == '_' || c == ',' || c == '.' {
+                cut = i
+                break
+            }
+            i = i - 1
+        }
+        let chunk = line[start..cut].clone()
+        if !out.is_empty() && hang > 0 && (chunk.is_empty() || chunk.byte(0) != ' ') {
+            let prefixed = space_pad(hang)
+            prefixed.push(chunk)
+            out.push(prefixed)
+        } else {
+            out.push(chunk)
+        }
+        start = cut
+        if start < line.len() && line.byte(start) == ' ' { start += 1 }
+    }
+    out
+}
+
+priv fn code_comment(line: str) -> bool {
+    line.trim().starts_with("#")
+}
+
+priv fn code_key_end(line: str, env: bool) -> u64 {
+    let needle = if env { "=" } else { ":" }
+    let at = line.find(needle) ?? line.len()
+    if at >= line.len() { return line.len() }
+    if code_comment(line) { return line.len() }
+    at
+}
+
+priv fn mono_txt(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, ui.FACE_MONO)).with_color(color)))
+}
+
+priv fn mono_key_w(mut v: ui.View<Msg>, key: str) -> f32 {
+    let measured = v.measure_text(key, ui.Font.sized(12.5, ui.FACE_MONO))
+    let fallback = key.len().to_f32() * 7.6
+    let width = if measured < 4.0 { fallback } else { measured }
+    width + 3.0
+}
+
+priv fn draw_code_row(mut v: ui.View<Msg>, ix: u64, num: str, line: str, env: bool, first: bool) {
+    let comment = code_comment(line)
+    let key_end = code_key_end(line, env)
+    let ink_main = ink(226u8, 230u8, 236u8)
+    let ink_mute = ink(122u8, 130u8, 142u8)
+    let ink_key = ink(232u8, 168u8, 176u8)
+    let ink_num = ink(96u8, 104u8, 118u8)
+    v.row("r$ix", ui.Box { w: .Fill, gap: 10.0, align: .Start }) { mut v =>
+        v.col("gutter", ui.Box { w: .Fixed { pt: 36.0 } }) { mut v =>
+            v.text_box("n", if first { num.clone() } else { "" }, .Fill, .Hug, v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MONO)).with_color(ink_num)))
+        }
+        if comment {
+            mono_txt(mut v, "c", if line.is_empty() { " " } else { line.clone() }, ink_mute)
+        } else if first && key_end < line.len() {
+            let key = line[0..(key_end + 1)].clone()
+            let shown = if line.is_empty() { " " } else { line.clone() }
+            let key_w = mono_key_w(mut v, key)
+            v.stack("kv", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                mono_txt(mut v, "t", shown, ink_main)
+                v.text_box("k", key, .Fixed { pt: key_w }, .Hug, v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, ui.FACE_MONO)).with_color(ink_key)))
+            }
+        } else {
+            mono_txt(mut v, "t", if line.is_empty() { " " } else { line.clone() }, ink_main)
+        }
+    }
+}
+
+priv fn draw_code_reader(s: Model, mut v: ui.View<Msg>, key: str, text: str, env: bool) {
+    let lines = text.lines()
+    let count = reader_line_count(text)
+    let vis_rows = code_vis_rows(text)
+    v.col(key, ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        let pane = v.style(ui.Style {
+            bg: .Some(ink(14u8, 16u8, 22u8))
+            radius: 8.0
+            pad: ui.Insets.xy(8.0, 8.0)
+            clip_children: true
+        })
+        v.row("shell", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            v.scroll("view", ui.Box { w: .Fill, h: .Fill, gap: 3.0, style: pane }) { mut v =>
+                if lines.is_empty() {
+                    draw_code_row(mut v, 0, "1", if text.is_empty() { " " } else { text.clone() }, env, true)
+                } else {
+                    let vis: u64 = 0
+                    for i in 0..lines.len() {
+                        let chunks = wrap_code_line(lines[i].clone(), CODE_WRAP)
+                        for c in 0..chunks.len() {
+                            draw_code_row(mut v, vis, ui_u64_str(i + 1), chunks[c].clone(), env, c == 0)
+                            vis += 1
+                        }
+                    }
+                }
+            }
+            let pane_h = if s.reader_h > 40.0 { s.reader_h } else { v.height() }
+            if count > 18 || vis_rows > 18 {
+                let track = v.style(ui.Style {
+                    bg: .Some(ink(42u8, 48u8, 60u8))
+                    radius: 4.0
+                })
+                let thumb = v.style(ui.Style {
+                    bg: .Some(ink(196u8, 22u8, 42u8))
+                    radius: 4.0
+                })
+                let thumb_h = 56.0
+                let travel = if pane_h > thumb_h { pane_h - thumb_h } else { 0.0 }
+                let content_h = vis_rows.to_f32() * 18.0 + 16.0
+                let max_scroll = if content_h > pane_h { content_h - pane_h } else { 0.0 }
+                let ratio = if max_scroll <= 0.0 { 0.0 } else { s.reader_scroll / max_scroll }
+                let clamped = if ratio < 0.0 { 0.0 } else if ratio > 1.0 { 1.0 } else { ratio }
+                let lead = clamped * travel
+                v.col("sb", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fill, style: track }) { mut v =>
+                    if lead > 0.5 { v.spacer("lead", .Fill, .Fixed { pt: lead }) }
+                    v.col("thumb", ui.Box { w: .Fill, h: .Fixed { pt: thumb_h }, style: thumb }) { mut v =>
+                        v.spacer("t", .Fill, .Fill)
+                    }
+                    v.spacer("rest", .Fill, .Fill)
+                }
+            }
+        }
+    }
+}
+
+priv fn locked_of(s: Model) -> bool {
+    jbool(cursor_of(s.health), "readonly")
+}
+
+priv fn stack_action_id(key: str) -> ui.Id {
+    ui.key("root").child("shell").child("main").child("body").child("stack-split").child("inspect").child("sel-row").child("acts").child(key).child("action")
+}
+
+priv fn hovered_stack_action(mut v: ui.View<Msg>) -> str {
+    if v.is_hovered(stack_action_id("start")) { return "Start" }
+    if v.is_hovered(stack_action_id("stop")) { return "Stop" }
+    if v.is_hovered(stack_action_id("restart")) { return "Restart" }
+    if v.is_hovered(stack_action_id("pull")) { return "Pull" }
+    ""
+}
+
+priv fn stack_action_tip_right(label: str) -> f32 {
+    if label == "Pull" { 20.0 }
+    else if label == "Restart" { 62.0 }
+    else if label == "Stop" { 104.0 }
+    else { 146.0 }
+}
+
+priv fn stack_life(state: str) -> str {
+    let s = lower_ascii_ui(state.trim())
+    if s.contains("restart") { return "restarting" }
+    if s == "running" || s == "healthy" || s == "unhealthy" || s == "up" || s == "paused" || s.starts_with("up ") { return "running" }
+    if s == "stopped" || s == "exited" || s == "created" || s == "dead" || s == "down" || s.starts_with("exited") || s.starts_with("created") { return "stopped" }
+    "running"
+}
+
+priv fn selected_stack_state(s: Model) -> str {
+    try {
+        if cursor_of(s.stacks).get_field("stacks")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == s.stack_id { return jstr(el, "state") }
+            }
+        }
+        ""
+    } catch { _ => "" }
+}
+
+priv fn stack_action_busy(s: Model) -> bool {
+    !s.action_busy.is_empty() && s.action_busy == s.stack_id
+}
+
+priv fn stack_action_enabled(s: Model, action: str) -> bool {
+    if locked_of(s) || stack_action_busy(s) { return false }
+    let life = stack_life(selected_stack_state(s))
+    if action == "pull" { return true }
+    if life == "restarting" { return action == "stop" }
+    if life == "stopped" { return action == "start" }
+    action != "start"
+}
+
+priv fn stack_action_tip(s: Model, label: str) -> str {
+    let action = lower_ascii_ui(label)
+    if stack_action_enabled(s, action) { return label.clone() }
+    if locked_of(s) { return label.clone() }
+    if stack_action_busy(s) { return "Working" }
+    let life = stack_life(selected_stack_state(s))
+    if life == "restarting" { return "Restarting" }
+    if action == "start" { return "Already running" }
+    "Not running"
+}
+
+priv fn stack_action_btn(mut v: ui.View<Msg>, key: str, label: str, symbol: str, disabled: bool, action: str) {
+    let side: f32 = 36.0
+    let icon_box: f32 = 22.0
+    let inset = (side - icon_box) * 0.5
+    let action_id = v.scope_id().child(key).child("action")
+    let hovered = v.is_hovered(action_id)
+    let bg = if disabled { ink(22u8, 24u8, 30u8) } else if hovered { ink(42u8, 22u8, 28u8) } else { ink(24u8, 27u8, 34u8) }
+    let border = if disabled { ink(52u8, 56u8, 66u8) } else if hovered { ink(196u8, 42u8, 64u8) } else { ink(72u8, 80u8, 96u8) }
+    let fg = if disabled { ink(112u8, 118u8, 130u8) } else { ink(244u8, 246u8, 250u8) }
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8)
+        bg: .Some(bg)
+        hover_bg: .Some(if disabled { ink(22u8, 24u8, 30u8) } else { ink(42u8, 22u8, 28u8) })
+        pressed_bg: .Some(if disabled { ink(22u8, 24u8, 30u8) } else { ink(56u8, 16u8, 24u8) })
+        border_w: 1.0
+        border: .Some(border)
+        hover_border: .Some(if disabled { ink(52u8, 56u8, 66u8) } else { ink(196u8, 42u8, 64u8) })
+        radius: 8.0
+        opacity: if disabled { 0.42 } else { 1.0 }
+        color: .Some(fg)
+        pad: ui.Insets.zero()
+    })
+    v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
+        if disabled {
+            v.button_box("action", label, .Fill, .Fill, st, Msg.AckHealth)
+        } else {
+            v.button_box("action", label, .Fill, .Fill, st, .Action { name: action.clone() })
+        }
+        let icon_st = v.style(ui.Style { pad: ui.Insets.all(inset), color: .Some(fg) })
+        v.col("overlay", ui.Box { w: .Fill, h: .Fill, style: icon_st }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", symbol, icon_box, 18.0, 2u8, ui.IconTint.Color { color: fg })
+        }
+    }
+}
+
+priv fn draw_stack_action_tooltip(s: Model, mut v: ui.View<Msg>) {
+    if s.tab != 2 || s.stack_id.is_empty() { return }
+    let label = hovered_stack_action(mut v)
+    if label.is_empty() { return }
+    let tip_text = stack_action_tip(s, label)
+    let readonly = jbool(cursor_of(s.health), "readonly")
+    let top = if readonly { 76.0 } else { 64.0 }
+    let overlay = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("stack-tip-layer", ui.Box { w: .Fill, h: .Fill, style: overlay }) { mut v =>
+        v.spacer("stack-tip-top", .Fill, .Fixed { pt: top })
+        v.row("stack-tip-row", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.spacer("stack-tip-left", .Fill, .Hug)
+            let tip = v.style(ui.Style {
+                overlay: true
+                blocks_input: false
+                bg: .Some(ink(28u8, 16u8, 20u8))
+                border_w: 1.0
+                border: .Some(ink(196u8, 42u8, 64u8))
+                radius: 6.0
+                pad: ui.Insets.xy(8.0, 4.0)
+                shadow_blur: 12.0
+                shadow_dy: 4.0
+                shadow_alpha: 0.4
+            })
+            v.row("stack-tip", ui.Box { w: .Hug, h: .Hug, style: tip }) { mut v =>
+                v.describe(0u8, tip_text)
+                let tip_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MEDIUM)).with_color(ink(255u8, 236u8, 238u8)))
+                v.text_box("stack-tip-label", tip_text, .Hug, .Hug, tip_st)
+            }
+            v.spacer("stack-tip-right", .Fixed { pt: stack_action_tip_right(label) }, .Hug)
+        }
+        v.spacer("stack-tip-bot", .Fill, .Fill)
+    }
+}
+
+priv fn launcher_open_btn(mut v: ui.View<Msg>, url: str) {
+    let enabled = url.starts_with("http://") || url.starts_with("https://")
+    pulse_btn(mut v, "open", "Open", "external-link", "open", !enabled, 28.0, .OpenApp { url: url.clone() })
+}
+
+priv fn nav_btn(mut v: ui.View<Msg>, key: str, icon: str, label: str, on: bool, theme: ui.tokens.Theme, ix: u64) {
+    let bg = if on { ink(168u8, 16u8, 34u8) } else { ui.Color.clear() }
+    let border = if on { ink(255u8, 64u8, 80u8) } else { ui.Color.clear() }
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(if on { ink(196u8, 22u8, 42u8) } else { ink(72u8, 10u8, 18u8) })
+        pressed_bg: .Some(ink(132u8, 10u8, 26u8))
+        border_w: if on { 1.0 } else { 0.0 }
+        border: .Some(border)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        shadow_blur: if on { 14.0 } else { 0.0 }
+        shadow_dy: 0.0
+        shadow_alpha: if on { 0.55 } else { 0.0 }
+        color: .Some(ink(255u8, 236u8, 238u8))
+        font: ui.Font.sized(if mobile_view(v.width()) { 11.0 } else { 13.0 }, ui.FACE_SEMIBOLD)
+    })
+    let compact = mobile_view(v.width())
+    v.row(key, ui.Box { w: .Fill, gap: if compact { 4.0 } else { 8.0 }, align: .Center }) { mut v =>
+        glyph(mut v, "ico", icon, if compact { 14.0 } else { 18.0 })
+        v.button_box("btn", label, .Fill, .Fixed { pt: 32.0 }, st, .Tab { ix })
+    }
+}
+
+priv fn catalog_id_matches(stack_id: str, catalog_id: str) -> bool {
+    stack_id == catalog_id || stack_id == "sb-$catalog_id"
+}
+
+priv fn catalog_row_matches(name: str, service: str, icon: str, catalog_id: str) -> bool {
+    if catalog_id_matches(name, catalog_id) || catalog_id_matches(service, catalog_id) || icon == catalog_id { return true }
+    name == "sbx-$catalog_id" || name.ends_with("-$catalog_id") || name.ends_with("_$catalog_id")
+}
+
+priv fn catalog_live_vpn(s: Model, id: str) -> Option<bool> {
+    try {
+        if cursor_of(s.stacks).get_field("stacks")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if el.get_field("containers")? is .Some(rows) {
+                    let rc = rows
+                    while rc.next_elem()? is .Some(row) {
+                        if catalog_row_matches(jstr(row, "name"), jstr(row, "service"), jstr(row, "icon"), id) {
+                            return .Some(jbool(row, "via_vpn"))
+                        }
+                    }
+                }
+            }
+        }
+    } catch { _ => () }
+    try {
+        if cursor_of(s.apps).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if catalog_row_matches(jstr(el, "id"), jstr(el, "id"), jstr(el, "icon"), id) {
+                    return .Some(jbool(el, "vpn"))
+                }
+            }
+        }
+    } catch { _ => () }
+    .None
+}
+
+priv fn catalog_shown_vpn(s: Model, id: str, catalog_vpn: bool) -> bool {
+    if !catalog_installed(s, id) { return catalog_vpn }
+    let .Some(live) = catalog_live_vpn(s, id) else { return catalog_vpn }
+    live
+}
+
+priv fn catalog_installed(s: Model, id: str) -> bool {
+    try {
+        if cursor_of(s.stacks).get_field("stacks")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if catalog_id_matches(jstr(el, "id"), id) { return true }
+                if el.get_field("containers")? is .Some(rows) {
+                    let rc = rows
+                    while rc.next_elem()? is .Some(row) {
+                        if catalog_id_matches(jstr(row, "name"), id) { return true }
+                    }
+                }
+            }
+        }
+    } catch { _ => () }
+    try {
+        if cursor_of(s.apps).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if catalog_id_matches(jstr(el, "id"), id) { return true }
+                if jstr(el, "icon") == id { return true }
+            }
+        }
+    } catch { _ => () }
+    false
+}
+
+priv fn catalog_picked_has(s: Model, id: str) -> bool {
+    s.catalog_picked.contains(id)
+}
+
+priv fn catalog_toggle_pick(mut s: Model, id: str) {
+    if catalog_installed(s, id) { return }
+    if catalog_picked_has(s, id) {
+        let next: Vec<str> = []
+        for item in s.catalog_picked {
+            if item != id { next.push(item.clone()) }
+        }
+        s.catalog_picked = next
+        if s.catalog_id == id {
+            s.catalog_id = if s.catalog_picked.is_empty() { "" } else { s.catalog_picked[0].clone() }
+        }
+        return
+    }
+    s.catalog_picked.push(id.clone())
+    s.catalog_id = id.clone()
+    s.subdomain = id.clone()
+    s.install_vpn = catalog_vpn_default(s, id)
+}
+
+priv fn catalog_active_picks(s: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in s.catalog_picked {
+        if !catalog_installed(s, id) { out.push(id.clone()) }
+    }
+    out
+}
+
+priv fn catalog_join_ids(ids: Vec<str>) -> str {
+    std.text.join(ids, ",")
+}
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let theme: ui.tokens.Theme = .Dark
+    let root = v.style(ui.Style { bg: .Some(ink(11u8, 12u8, 15u8)) })
+    let accent = v.style(ui.Style { bg: .Some(ink(196u8, 22u8, 42u8)) })
+    let view_w = v.width()
+    let mobile = mobile_view(view_w)
+    let side = v.style(ui.Style {
+        bg: .Some(ink(26u8, 5u8, 8u8))
+        gradient: .Some(ui.Gradient { from: ink(38u8, 7u8, 12u8), to: ink(18u8, 4u8, 7u8), vertical: true, rim_alpha: 0.18 })
+        pad: if mobile { ui.Insets.all(8.0) } else { ui.Insets.all(16.0) }
+    })
+    let side_w = if mobile { 148.0 } else { 236.0 }
+    let main_pad = if mobile { ui.Insets.xy(10.0, 12.0) } else { ui.Insets.xy(20.0, 20.0) }
+    let main = v.style(ui.Style { bg: .Some(ink(14u8, 16u8, 20u8)), pad: main_pad, clip_children: true })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+    v.row("shell", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.col("blood-bar", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fill, style: accent }) { mut v =>
+            v.spacer("bar", .Fill, .Fill)
+        }
+        v.col("side", ui.Box { w: .Fixed { pt: side_w }, h: .Fill, gap: 10.0, style: side }) { mut v =>
+            v.row("brand-row", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                glyph(mut v, "pulse-logo", "pulse-logo", 42.0)
+                brand_mark(mut v)
+            }
+            nav_btn(mut v, "nav-launch", "nav-launcher", "Launcher", s.tab == 0, theme, 0)
+            nav_btn(mut v, "nav-apps", "nav-apps", "Apps", s.tab == 1, theme, 1)
+            nav_btn(mut v, "nav-stacks", "nav-stacks", "Stacks", s.tab == 2, theme, 2)
+            nav_btn(mut v, "nav-catalog", "nav-catalog", "Catalog", s.tab == 3, theme, 3)
+            nav_btn(mut v, "nav-vpn", "nav-vpn", "VPN & Network", s.tab == 4, theme, 4)
+            v.spacer("grow", .Fill, .Fill)
+            hairline_h(mut v, "host-rule")
+            draw_host(s, mut v, theme)
+        }
+        hairline_v(mut v, "side-rule")
+        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: main }) { mut v =>
+            if s.tab == 0 {
+                v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                    draw_launcher(s, mut v, theme)
+                }
+            } else if s.tab == 1 {
+                v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                    draw_apps(s, mut v, theme)
+                }
+            } else if s.tab == 2 {
+                v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                    draw_stacks(s, mut v, theme)
+                }
+            } else if s.tab == 3 {
+                v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                    draw_catalog(s, mut v, theme)
+                }
+            } else {
+                v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                    v.scroll("vpn-scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                        draw_vpn(s, mut v, theme)
+                    }
+                }
+            }
+        }
+    }
+    draw_stack_action_tooltip(s, mut v)
+    draw_toast(s, mut v, theme)
+    }
+}
+
+priv fn draw_toast(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    if s.notice.is_empty() { return }
+    let tone = notice_tone(s.notice)
+    let body = notice_body(s.notice)
+    let title = if tone == "err" { "Error" } else if tone == "warn" { "Warning" } else { "Success" }
+    let badge: ui.kit.BadgeTone = if tone == "err" { .Danger } else if tone == "warn" { .Warn } else { .Ok }
+    let overlay = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("toast-layer", ui.Box { w: .Fill, h: .Fill, style: overlay }) { mut v =>
+        v.spacer("toast-top", .Fill, .Fill)
+        v.row("toast-row", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.spacer("toast-left", .Fill, .Hug)
+            let card = v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(ink(28u8, 16u8, 20u8))
+                border_w: 1.0
+                border: .Some(if tone == "err" { ink(196u8, 22u8, 42u8) } else if tone == "warn" { ink(180u8, 120u8, 32u8) } else { ink(46u8, 120u8, 72u8) })
+                radius: 10.0
+                pad: ui.Insets.all(12.0)
+                shadow_blur: 16.0
+                shadow_alpha: 0.45
+            })
+            v.col("toast", ui.Box { w: .Fixed { pt: 320.0 }, h: .Hug, gap: 8.0, style: card }) { mut v =>
+                v.row("toast-h", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    chip(mut v, "toast-tone", title, badge)
+                    v.spacer("toast-gap", .Fill, .Hug)
+                    ui.kit.button(mut v, "toast-x", "Dismiss", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme, Msg.DismissNotice)
+                }
+                let msg_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_MEDIUM)).with_color(ink(255u8, 236u8, 238u8)))
+                v.text_box("toast-msg", body, .Fill, .Hug, msg_st)
+            }
+            v.spacer("toast-pad", .Fixed { pt: 16.0 }, .Hug)
+        }
+        v.spacer("toast-bot", .Fixed { pt: 16.0 }, .Hug)
+    }
+}
+
+priv fn draw_host(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let stats_c = cursor_of(s.stats)
+    v.col("host", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        v.row("host-h", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            glyph(mut v, "host-ico", "pulse-logo", 18.0)
+            let host = jstr(stats_c, "host").trim()
+            let title = if host.is_empty() { "homelab" } else {
+                let parts = host.split(" · ")
+                if parts.is_empty() { host.clone() } else { parts[0].clone() }
+            }
+            side_txt(mut v, "host-name", title, 13.0, true)
+        }
+        let host = jstr(stats_c, "host").trim()
+        let parts = host.split(" · ")
+        let title = if parts.is_empty() { host.clone() } else { parts[0].clone() }
+        if parts.len() > 1 {
+            for i in 1..parts.len() {
+                let line = parts[i].trim()
+                if !line.is_empty() && line != title { mute_txt(mut v, "hs$i", line) }
+            }
+        } else if !host.is_empty() && host != title {
+            mute_txt(mut v, "host-sub", host)
+        }
+        side_txt(mut v, "cpu", "CPU ${ju64(stats_c, "cpu_pct")}%", 12.0, false)
+        side_txt(mut v, "ram", "RAM ${fmt_bytes(ju64(stats_c, "mem_used"))} / ${fmt_bytes(ju64(stats_c, "mem_total"))}", 12.0, false)
+        try {
+            if stats_c.get_field("disks")? is .Some(list) {
+                let cur = list
+                let i: u64 = 0
+                while cur.next_elem()? is .Some(el) {
+                    let path = jstr(el, "path")
+                    let label = if path == "/host" || path == "/" { "Disk" } else { path }
+                    side_txt(mut v, "d$i", "$label ${fmt_bytes(ju64(el, "used"))} / ${fmt_bytes(ju64(el, "total"))}", 12.0, false)
+                    i += 1
+                }
+            }
+        } catch { _ => () }
+    }
+}
+
+priv fn filter_count_sel(sel: Vec<str>) -> u64 { sel.len() }
+
+priv fn filters_label_sel(sel: Vec<str>) -> str {
+    let n = filter_count_sel(sel)
+    if n == 0 { "Filters ▾" } else { "Filters ($n) ▾" }
+}
+
+priv fn push_unique_cat(mut cats: Vec<str>, name: str) {
+    let cat = canon_category_ui(name)
+    if cat.is_empty() || cat == "all" { return }
+    if cats.contains(cat.clone()) { return }
+    cats.push(cat)
+}
+
+priv fn ordered_filter_cats(found: Vec<str>) -> Vec<str> {
+    let pref: Vec<str> = ["media", "downloads", "photos", "files", "network", "system", "dns", "privacy", "tools", "productivity", "games", "automation", "documents", "cloud", "development", "communication", "custom", "custom-app", "discovered"]
+    let out: Vec<str> = []
+    for p in pref {
+        if found.contains(p) { out.push(p.clone()) }
+    }
+    for c in found {
+        if !out.contains(c) { out.push(c.clone()) }
+    }
+    out
+}
+
+priv fn collect_json_cats(text: str, field: str) -> Vec<str> {
+    let found: Vec<str> = []
+    try {
+        if cursor_of(text).get_field(field)? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                push_unique_cat(mut found, jstr(el, "category"))
+            }
+        }
+    } catch { _ => () }
+    ordered_filter_cats(found)
+}
+
+priv fn app_matches_filters(sel: Vec<str>, cat: str, vpn: bool) -> bool {
+    if sel.is_empty() { return true }
+    if filter_has(sel, "vpn") && vpn { return true }
+    let want = canon_category_ui(cat)
+    for item in sel {
+        if item != "vpn" && cat_ok(item, want) { return true }
+    }
+    false
+}
+
+priv fn app_is_healthy(health: str) -> bool {
+    let raw = lower_ascii_ui(health)
+    raw == "healthy" || raw == "running"
+}
+
+priv fn health_header_label(unhealthy: u64) -> str {
+    if unhealthy == 0 { "All healthy" } else if unhealthy == 1 { "1 unhealthy" } else { "$unhealthy unhealthy" }
+}
+
+priv fn health_tone(health: str) -> ui.kit.BadgeTone {
+    if app_is_healthy(health) { .Ok }
+    else if lower_ascii_ui(health) == "stopped" || lower_ascii_ui(health) == "exited" { .Warn }
+    else { .Danger }
+}
+
+priv fn health_pill(mut v: ui.View<Msg>, key: str, label: str, tone: ui.kit.BadgeTone) {
+    let (bg, border, fg) = chip_colors(tone)
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        border: .Some(border)
+        border_w: 1.0
+        radius: 999.0
+        corners: .Capsule
+        pad: ui.Insets.xy(12.0, 0.0)
+        color: .Some(fg)
+        font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 22.0 }, st, Msg.AckHealth)
+}
+
+priv fn hairline_ink() -> ui.Color { ink(42u8, 46u8, 56u8) }
+
+priv fn hairline_h(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(hairline_ink()) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st }) { mut v =>
+        v.spacer("line", .Fill, .Fill)
+    }
+}
+
+priv fn hairline_v(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(hairline_ink()) })
+    v.col(key, ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st }) { mut v =>
+        v.spacer("line", .Fill, .Fill)
+    }
+}
+
+priv fn filter_chip(mut v: ui.View<Msg>, key: str, label: str, name: str, theme: ui.tokens.Theme, catalog: bool) {
+    if catalog {
+        ui.kit.button(mut v, key, "$label ×", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, theme, .ToggleCatalogFilter { name: name.clone() })
+    } else {
+        ui.kit.button(mut v, key, "$label ×", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, theme, .ToggleFilter { name: name.clone() })
+    }
+}
+
+priv fn dense_row_style(mut v: ui.View<Msg>, selected: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if selected { ink(42u8, 16u8, 24u8) } else { ui.Color.clear() })
+        hover_bg: .Some(ink(28u8, 24u8, 30u8))
+        pad: ui.Insets.xy(8.0, 0.0)
+        clip_children: true
+    })
+}
+
+priv fn compact_card_style(mut v: ui.View<Msg>, selected: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if selected { ink(42u8, 16u8, 24u8) } else { ink(18u8, 20u8, 26u8) })
+        hover_bg: .Some(ink(36u8, 28u8, 34u8))
+        border: .Some(ink(44u8, 50u8, 62u8))
+        hover_border: .Some(ink(196u8, 42u8, 64u8))
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.xy(8.0, 6.0)
+        clip_children: true
+        inherit_hover: true
+        animate: true
+        transition: .Curve(motion.Spring { duration: 0.14, bounce: 0.0 })
+    })
+}
+
+priv fn mobile_view(view_w: f32) -> bool {
+    view_w <= 600.0
+}
+
+priv fn card_column_count(view_w: f32) -> u64 {
+    if mobile_view(view_w) { return 1 }
+    let side = 236.0
+    let chrome = 4.0 + side + 40.0
+    let content = if view_w > chrome + 240.0 { view_w - chrome } else { 240.0 }
+    let cols = ((content + 8.0) / 268.0).to_u64()
+    if cols < 1 { 1 } else if cols > 6 { 6 } else { cols }
+}
+
+priv fn draw_card_grid(mut v: ui.View<Msg>, key: str, cols: u64, body: |mut ui.View<Msg>| -> ()) {
+    let tracks_1: [ui.GridTrack; 1] = [ui.GridTrack.fr(1.0)]
+    let tracks_2: [ui.GridTrack; 2] = [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]
+    let tracks_3: [ui.GridTrack; 3] = [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]
+    let tracks_4: [ui.GridTrack; 4] = [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]
+    let tracks_5: [ui.GridTrack; 5] = [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]
+    let tracks_6: [ui.GridTrack; 6] = [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]
+    if cols <= 1 {
+        v.grid(key, ui.Box { w: .Fill, gap: 8.0 }, tracks_1) { mut v => body(mut v) }
+    } else if cols == 2 {
+        v.grid(key, ui.Box { w: .Fill, gap: 8.0 }, tracks_2) { mut v => body(mut v) }
+    } else if cols == 3 {
+        v.grid(key, ui.Box { w: .Fill, gap: 8.0 }, tracks_3) { mut v => body(mut v) }
+    } else if cols == 4 {
+        v.grid(key, ui.Box { w: .Fill, gap: 8.0 }, tracks_4) { mut v => body(mut v) }
+    } else if cols == 5 {
+        v.grid(key, ui.Box { w: .Fill, gap: 8.0 }, tracks_5) { mut v => body(mut v) }
+    } else {
+        v.grid(key, ui.Box { w: .Fill, gap: 8.0 }, tracks_6) { mut v => body(mut v) }
+    }
+}
+
+priv fn search_field_id(which: str) -> ui.Id {
+    let body = ui.key("root").child("shell").child("main").child("body")
+    if which == "catalog" {
+        body.child("catalog-stack").child("catalog").child("cat-search").child("cat-search-wrap").child("search-box").child("cat-q")
+    } else if which == "apps" {
+        body.child("apps-split").child("app-list").child("search-box").child("app-q")
+    } else {
+        body.child("launch-stack").child("launch").child("filters").child("search-wrap").child("search-box").child("search")
+    }
+}
+
+priv fn draw_search_clear(mut v: ui.View<Msg>, move clear: Msg) {
+    let hit = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ink(28u8, 24u8, 30u8))
+        pressed_bg: .Some(ink(28u8, 24u8, 30u8))
+        radius: 6.0
+        pad: ui.Insets.zero()
+        color: .Some(ui.Color.clear())
+    })
+    v.stack("clear", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
+        v.button_box("hit", "Clear search", .Fill, .Fill, hit, move clear)
+        let vis = v.style(ui.Style { pad: ui.Insets.all(6.0) })
+        v.col("vis", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: vis }) { mut v =>
+            v.decorative()
+            v.system_symbol("ico", "xmark", 14.0, 12.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: ink(232u8, 236u8, 242u8) })
+        }
+    }
+}
+
+priv fn draw_search_field(mut v: ui.View<Msg>, key: str, placeholder: str, value: str, send: |move str| -> Msg, move clear: Msg) {
+    let filled = !value.is_empty()
+    v.stack("search-box", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }) { mut v =>
+        if filled {
+            let field_st = v.style(ui.Style.plain().with_pad(ui.Insets { left: 8.0, top: 9.0, right: 32.0, bottom: 9.0 }))
+            v.field(key, placeholder, value, ui.FieldSpec { w: .Fill, h: .Fill, style: field_st }, send)
+        } else {
+            v.field(key, placeholder, value, ui.FieldSpec { w: .Fill, h: .Fill }, send)
+        }
+        if filled { v.on_key(.Escape, ui.Mods {}, clear.clone()) }
+        if filled {
+            let slot = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.row("clear-slot", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 3.0, bottom: 0.0 }, style: slot }) { mut v =>
+                draw_search_clear(mut v, move clear)
+            }
+        }
+    }
+}
+
+priv fn draw_filter_toolbar(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, catalog: bool) {
+    let sel = if catalog { s.catalog_filter_sel.clone() } else { s.filter_sel.clone() }
+    let open = if catalog { s.catalog_filters_open } else { s.filters_open }
+    let row_key = if catalog { "cat-search" } else { "filters" }
+    let mobile = mobile_view(v.width())
+    let search_w: ui.Sizing = if mobile { .Fill } else { .Fixed { pt: 260.0 } }
+    if mobile {
+        v.col(row_key, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            if catalog {
+                v.col("cat-search-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }) { mut v =>
+                    draw_search_field(mut v, "cat-q", "Search catalog", s.catalog_q, { move text => .CatalogSearch { text: move text } }, Msg.ClearCatalogSearch)
+                }
+            } else {
+                v.col("search-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }) { mut v =>
+                    draw_search_field(mut v, "search", "Search apps", s.search, { move text => .Search { text: move text } }, Msg.ClearLauncherSearch)
+                }
+            }
+            v.row("filter-actions", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
+                if catalog {
+                    ui.kit.button(mut v, "cat-filters", filters_label_sel(sel), ui.kit.ButtonStyle { kind: if filter_count_sel(sel) > 0 || open { .Primary } else { .Secondary }, size: .Sm }, theme, Msg.ToggleCatalogFilters)
+                } else {
+                    ui.kit.button(mut v, "filters", filters_label_sel(sel), ui.kit.ButtonStyle { kind: if filter_count_sel(sel) > 0 || open { .Primary } else { .Secondary }, size: .Sm }, theme, Msg.ToggleFilters)
+                }
+                v.spacer("filter-gap", .Fill, .Hug)
+                if catalog {
+                    let pick_n = catalog_active_picks(s).len()
+                    let locked = locked_of(s)
+                    ui.kit.button(mut v, "clear-picks", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: locked }, theme, Msg.ClearCatalogPick)
+                    ui.kit.button(mut v, "batch-go", "Install (${ui_u64_str(pick_n)})", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: locked }, theme, Msg.InstallBatch)
+                } else {
+                    ui.kit.button(mut v, "refresh", "Refresh", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, theme, Msg.Refresh)
+                }
+            }
+        }
+        return
+    }
+    v.row(row_key, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
+        if catalog {
+            v.col("cat-search-wrap", ui.Box { w: search_w, h: .Fixed { pt: 32.0 } }) { mut v =>
+                draw_search_field(mut v, "cat-q", "Search catalog", s.catalog_q, { move text => .CatalogSearch { text: move text } }, Msg.ClearCatalogSearch)
+            }
+            ui.kit.button(mut v, "cat-filters", filters_label_sel(sel), ui.kit.ButtonStyle { kind: if filter_count_sel(sel) > 0 || open { .Primary } else { .Secondary }, size: .Sm }, theme, Msg.ToggleCatalogFilters)
+        } else {
+            v.col("search-wrap", ui.Box { w: search_w, h: .Fixed { pt: 32.0 } }) { mut v =>
+                draw_search_field(mut v, "search", "Search apps", s.search, { move text => .Search { text: move text } }, Msg.ClearLauncherSearch)
+            }
+            ui.kit.button(mut v, "filters", filters_label_sel(sel), ui.kit.ButtonStyle { kind: if filter_count_sel(sel) > 0 || open { .Primary } else { .Secondary }, size: .Sm }, theme, Msg.ToggleFilters)
+        }
+        if open { v.describe(ui.EXPANDED, "") }
+        let chip_i: u64 = 0
+        for item in sel {
+            let chip_label = if item == "vpn" { "VPN only" } else { category_label_ui(item) }
+            let chip_key = if catalog { "cchip-$chip_i" } else { "chip-$chip_i" }
+            filter_chip(mut v, chip_key, chip_label, item, theme, catalog)
+            chip_i += 1
+        }
+        v.spacer("filter-gap", .Fill, .Hug)
+        if catalog {
+            let pick_n = catalog_active_picks(s).len()
+            let locked = locked_of(s)
+            if pick_n > 0 {
+                let count_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_SEMIBOLD)).with_color(ink(214u8, 220u8, 230u8)))
+                v.button_box("cat-picked", "${ui_u64_str(pick_n)} selected", .Hug, .Hug, count_st, Msg.AckHealth)
+            }
+            ui.kit.button(mut v, "clear-picks", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: locked }, theme, Msg.ClearCatalogPick)
+            ui.kit.button(mut v, "batch-go", "Install (${ui_u64_str(pick_n)})", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: locked }, theme, Msg.InstallBatch)
+        } else {
+            ui.kit.button(mut v, "refresh", "Refresh", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, theme, Msg.Refresh)
+        }
+    }
+}
+
+priv fn draw_dense_list(mut v: ui.View<Msg>, key: str, scroll_key: str, head_key: str, title: str, health: str, unhealthy: bool, body: |mut ui.View<Msg>| -> ()) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+        draw_dense_list_header(mut v, head_key, title, health, unhealthy)
+        v.scroll(scroll_key, ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            body(mut v)
+        }
+    }
+}
+
+priv fn draw_dense_list_header(mut v: ui.View<Msg>, key: str, title: str, health: str, unhealthy: bool) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_SEMIBOLD)).with_color(ink(214u8, 220u8, 230u8)))
+        v.button_box("title", title, .Hug, .Hug, title_st, Msg.AckHealth)
+        v.spacer("head-gap", .Fill, .Hug)
+        if !health.is_empty() {
+            health_pill(mut v, "health", health, if unhealthy { .Danger } else { .Ok })
+        }
+    }
+    hairline_h(mut v, "head-rule")
+}
+
+priv fn draw_filter_popover(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, catalog: bool) {
+    let open = if catalog { s.catalog_filters_open } else { s.filters_open }
+    if !open { return }
+    let sel = if catalog { s.catalog_filter_sel.clone() } else { s.filter_sel.clone() }
+    let cats = if catalog { collect_json_cats(s.catalog, "apps") } else { collect_json_cats(s.apps, "apps") }
+    let scrim = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(ink(8u8, 8u8, 10u8).with_alpha(0.18))
+    })
+    let layer = if catalog { "cat-filter-layer" } else { "launch-filter-layer" }
+    v.stack(layer, ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
+        if catalog { v.key(.Escape, ui.Mods {}, Msg.CloseCatalogFilters) }
+        else { v.key(.Escape, ui.Mods {}, Msg.CloseFilters) }
+        let backdrop = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
+        if catalog { v.button_box("cat-filter-backdrop", "Close filters", .Fill, .Fill, backdrop, Msg.CloseCatalogFilters) }
+        else { v.button_box("launch-filter-backdrop", "Close filters", .Fill, .Fill, backdrop, Msg.CloseFilters) }
+        v.col("filter-place", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("filter-top", .Fill, .Fixed { pt: 36.0 })
+            v.row("filter-row", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("filter-left", .Fixed { pt: if mobile_view(v.width()) { 12.0 } else { 268.0 } }, .Hug)
+                let panel = v.style(ui.Style {
+                    overlay: true
+                    blocks_input: true
+                    bg: .Some(ink(22u8, 24u8, 30u8))
+                    border_w: 1.0
+                    border: .Some(ink(72u8, 28u8, 36u8))
+                    radius: 10.0
+                    pad: ui.Insets.all(10.0)
+                    shadow_blur: 16.0
+                    shadow_dy: 8.0
+                    shadow_alpha: 0.45
+                })
+                v.col("filter-menu", ui.Box { w: .Fixed { pt: 220.0 }, h: .Hug, gap: 4.0, style: panel }) { mut v =>
+                    let cap = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_SEMIBOLD)).with_color(ink(196u8, 154u8, 160u8)))
+                    v.text_box("filter-cap", "Filters", .Fill, .Hug, cap)
+                    v.scroll("filter-opts", ui.Box { w: .Fill, h: .Fixed { pt: 280.0 }, gap: 4.0 }) { mut v =>
+                        filter_option(mut v, "f-vpn", "VPN only", "vpn", filter_has(sel, "vpn"), catalog)
+                        let ci: u64 = 0
+                        for cat in cats {
+                            filter_option(mut v, "f-$ci", category_label_ui(cat), cat, filter_has(sel, cat), catalog)
+                            ci += 1
+                        }
+                    }
+                    if catalog {
+                        ui.kit.button(mut v, "cf-clear", "Clear filters", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, theme, Msg.ClearCatalogFilters)
+                    } else {
+                        ui.kit.button(mut v, "f-clear", "Clear filters", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, theme, Msg.ClearFilters)
+                    }
+                }
+                v.spacer("filter-right", .Fill, .Hug)
+            }
+            v.spacer("filter-bot", .Fill, .Fill)
+        }
+    }
+}
+
+priv fn draw_section(mut v: ui.View<Msg>, key: str, title: str, subtitle: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        if !title.is_empty() {
+            let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(16.0, ui.FACE_SEMIBOLD)).with_color(ink(244u8, 246u8, 250u8)))
+            v.text_box("title", title, .Fill, .Hug, title_st)
+        }
+        if !subtitle.is_empty() { mute_txt(mut v, "subtitle", subtitle) }
+        hairline_h(mut v, "rule")
+        body(mut v)
+    }
+}
+
+priv fn draw_launcher(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    v.stack("launch-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    v.col("launch", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+    draw_filter_toolbar(s, mut v, theme, false)
+    if s.apps.is_empty() {
+        txt(mut v, "empty", "Waiting for /api/overview…")
+        return
+    }
+    let apps_c = cursor_of(s.apps)
+    let shown: u64 = 0
+    let unhealthy: u64 = 0
+    try {
+        if apps_c.get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                let name = jstr(el, "name")
+                let cat = jstr(el, "category")
+                let vpn = jbool(el, "vpn")
+                let q_ok = matches_search(name, s.search) || matches_search(jstr(el, "description"), s.search) || matches_search(jstr(el, "id"), s.search)
+                if app_matches_filters(s.filter_sel, cat, vpn) && q_ok {
+                    shown += 1
+                    if !app_is_healthy(jstr(el, "health")) { unhealthy += 1 }
+                }
+            }
+        }
+    } catch { _ => () }
+    let cols = card_column_count(v.width())
+    draw_dense_list(mut v, "launch-list", "launch-rows", "launch-head", if shown == 1 { "1 app" } else { "$shown apps" }, health_header_label(unhealthy), unhealthy > 0) { mut v =>
+            draw_card_grid(mut v, "launch-grid", cols) { mut v =>
+            try {
+                if cursor_of(s.apps).get_field("apps")? is .Some(list) {
+                    let cur = list
+                    let i: u64 = 0
+                    while cur.next_elem()? is .Some(el) {
+                        let name = jstr(el, "name")
+                        let cat = jstr(el, "category")
+                        let vpn = jbool(el, "vpn")
+                        let q_ok = matches_search(name, s.search) || matches_search(jstr(el, "description"), s.search) || matches_search(jstr(el, "id"), s.search)
+                        if app_matches_filters(s.filter_sel, cat, vpn) && q_ok {
+                            let health = jstr(el, "health")
+                            let id = jstr(el, "id")
+                            let icon = icon_key(jstr(el, "icon"), id)
+                            let stack = jstr(el, "stack")
+                            let url = jstr(el, "url")
+                            let stats = launcher_service_summary(s.service_stats, id, icon)
+                            let meta = if stats.is_empty() { launcher_line(jstr(el, "description"), jstr(el, "cpu"), jstr(el, "mem"), health) } else { stats }
+                            let narrow = mobile_view(v.width())
+                            v.stack("app-card-$i", ui.Box { w: .Fill, h: .Fixed { pt: if narrow { 92.0 } else { 86.0 } } }) { mut v =>
+                            let card_hit = v.style(ui.Style {
+                                bg: .Some(ui.Color.clear())
+                                color: .Some(ui.Color.clear())
+                                pad: ui.Insets.zero()
+                                font: ui.Font.sized(0.0, 0u8)
+                            })
+                            v.button_box("card", name, .Fill, .Fill, card_hit, Msg.AckHealth)
+                            v.col("app-$i", ui.Box { w: .Fill, h: .Fill, gap: 3.0, style: compact_card_style(mut v, false) }) { mut v =>
+                                v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center }) { mut v =>
+                                    glyph(mut v, "ico", icon, 24.0)
+                                    let title_font = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+                                    let title_st = v.style(ui.Style.plain().with_font(title_font).with_color(ink(244u8, 246u8, 250u8)))
+                                    let shown_name = fit_text(mut v, name, title_font, launcher_name_budget(mut v, narrow, health))
+                                    v.text_box("name", shown_name, .Fill, .Hug, title_st)
+                                    v.describe(0u8, name)
+                                    v.spacer("name-gap", .Fixed { pt: 8.0 }, .Hug)
+                                    if !narrow { chip(mut v, "h", pretty_status(health), health_tone(health)) }
+                                    launcher_open_btn(mut v, url)
+                                }
+                                let meta_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_REGULAR)).with_color(ink(156u8, 164u8, 176u8)))
+                                v.text_box("meta", meta, .Fill, .Hug, meta_st)
+                                v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 8.0, align: .Center }) { mut v =>
+                                    if narrow { chip(mut v, "h", pretty_status(health), health_tone(health)) }
+                                    chip(mut v, "r", if vpn { "VPN" } else { "Direct" }, if vpn { .Accent } else { .Neutral })
+                                    v.spacer("foot-gap", .Fill, .Hug)
+                                    pulse_btn(mut v, "inspect", "Manage", "", "secondary", false, 28.0, .InspectApp { id: id.clone(), stack: if stack.is_empty() { id.clone() } else { stack.clone() }, category: cat.clone() })
+                                }
+                            }
+                            }
+                        }
+                        i += 1
+                    }
+                }
+            } catch { _ => txt(mut v, "bad-apps", "Could not parse apps") }
+            }
+            if shown == 0 {
+                let none_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(ink(156u8, 164u8, 176u8)))
+                v.button_box("none", "No apps match the current filters.", .Fill, .Hug, none_st, Msg.AckHealth)
+            }
+    }
+    }
+    draw_filter_popover(s, mut v, theme, false)
+    }
+}
+
+priv fn filter_option(mut v: ui.View<Msg>, key: str, label: str, name: str, checked: bool, catalog: bool) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 } }) { mut v =>
+        let hit = v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            color: .Some(ui.Color.clear())
+            pad: ui.Insets.zero()
+        })
+        if catalog {
+            v.button_box("hit", label, .Fill, .Fill, hit, .ToggleCatalogFilter { name: name.clone() })
+        } else {
+            v.button_box("hit", label, .Fill, .Fill, hit, .ToggleFilter { name: name.clone() })
+        }
+        v.row("vis", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+            catalog_check_mark(mut v, "box", checked, false)
+            let lab = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_REGULAR)).with_color(ink(232u8, 236u8, 242u8)))
+            v.text_box("lbl", label, .Fill, .Hug, lab)
+        }
+    }
+}
+
+priv fn fill_card(mut v: ui.View<Msg>, key: str, title: str, subtitle: str, subtle: bool, height: f32, body: |mut ui.View<Msg>| -> ()) {
+    let _ = subtle
+    let clip = v.style(ui.Style { clip_children: true })
+    let box_h: ui.Sizing = if height > 40.0 { .Fixed { pt: height } } else { .Fill }
+    v.col(key, ui.Box { w: .Fill, h: box_h, gap: 8.0, style: clip }) { mut v =>
+        if !title.is_empty() || !subtitle.is_empty() {
+            v.col("header", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                if !title.is_empty() {
+                    let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(14.0, ui.FACE_SEMIBOLD)).with_color(ink(244u8, 246u8, 250u8)))
+                    v.text_box("title", title, .Fill, .Hug, title_st)
+                }
+                if !subtitle.is_empty() {
+                    mute_txt(mut v, "subtitle", subtitle)
+                }
+            }
+            hairline_h(mut v, "rule")
+        }
+        body(mut v)
+    }
+}
+
+priv fn fill_reader_card(mut v: ui.View<Msg>, key: str, title: str, text: str, subtle: bool, height: f32, theme: ui.tokens.Theme, body: |mut ui.View<Msg>| -> ()) {
+    let _ = subtle
+    let clip = v.style(ui.Style { clip_children: true })
+    let box_h: ui.Sizing = if height > 40.0 { .Fixed { pt: height } } else { .Fill }
+    v.col(key, ui.Box { w: .Fill, h: box_h, gap: 8.0, style: clip }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(14.0, ui.FACE_SEMIBOLD)).with_color(ink(244u8, 246u8, 250u8)))
+            v.text_box("title", title, .Fill, .Hug, title_st)
+            v.row("meta", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                mute_txt(mut v, "lc", "${ui_u64_str(reader_line_count(text))} lines")
+                ui.kit.button(mut v, "copy-file", "Copy", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme, .CopyFile { kind: key.clone() })
+            }
+        }
+        hairline_h(mut v, "rule")
+        body(mut v)
+    }
+}
+
+priv fn selected_stack_summary(s: Model) -> str {
+    let n: u64 = 0
+    let running: u64 = 0
+    let state: str = ""
+    try {
+        if cursor_of(s.stacks).get_field("stacks")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == s.stack_id {
+                    state = jstr(el, "state")
+                    if el.get_field("containers")? is .Some(rows) {
+                        let rc = rows
+                        while rc.next_elem()? is .Some(c) {
+                            n += 1
+                            if jstr(c, "state") == "running" { running += 1 }
+                        }
+                    }
+                }
+            }
+        }
+    } catch { _ => () }
+    if n <= 1 { return pretty_status(state) }
+    "${ui_u64_str(n)} containers · ${ui_u64_str(running)} running"
+}
+
+priv fn stacks_body_h(mut v: ui.View<Msg>, readonly: bool) -> f32 {
+    let vh = v.height()
+    let banner = if readonly { 28.0 } else { 0.0 }
+    let h = vh - 40.0 - banner
+    if h < 280.0 { 280.0 } else { h }
+}
+
+priv fn inspect_chrome_h(s: Model) -> f32 {
+    let title = 48.0
+    let err_on = !s.action_error.is_empty() && s.action_error_stack == s.stack_id
+    let err = if err_on { 176.0 } else { 0.0 }
+    let tabs = 32.0
+    let gaps = 10.0 * (2.0 + if err_on { 1.0 } else { 0.0 })
+    title + err + tabs + gaps
+}
+
+priv fn reader_card_h(s: Model, mut v: ui.View<Msg>, readonly: bool) -> f32 {
+    let remain = stacks_body_h(mut v, readonly) - inspect_chrome_h(s)
+    if remain < 180.0 { 180.0 } else { remain }
+}
+
+priv fn draw_stacks(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let readonly = jbool(cursor_of(s.health), "readonly")
+    if readonly { txt(mut v, "ro", "Read-only: mutating actions are blocked.") }
+    let body_h = stacks_body_h(mut v, readonly)
+    let reader_h = reader_card_h(s, mut v, readonly)
+    v.grid("stack-split", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: 12.0 }, [ui.GridTrack.fixed(292.0), ui.GridTrack.fr(1.0)]) { mut v =>
+        fill_card(mut v, "stack-list", "Installed", "", false, body_h) { mut v =>
+            v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                try {
+                    if cursor_of(s.stacks).get_field("stacks")? is .Some(list) {
+                        let cur = list
+                        while cur.next_elem()? is .Some(el) {
+                            let id = jstr(el, "id")
+                            let kind: ui.kit.ButtonKind = if s.stack_id == id { .Primary } else { .Ghost }
+                            let icon = icon_key(jstr(el, "icon"), id)
+                            let state = jstr(el, "state")
+                            v.col("st-wrap-$id", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                                v.row("st-$id", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center, style: dense_row_style(mut v, s.stack_id == id) }) { mut v =>
+                                    glyph(mut v, "ico", icon, 22.0)
+                                    ui.kit.button(mut v, "btn", ellipsize_ui(jstr(el, "name"), 16), ui.kit.ButtonStyle { kind, size: .Sm, fill: true }, theme, .PickStack { id: id.clone() })
+                                    chip(mut v, "st", pretty_status(state), if state == "running" { .Ok } else if state == "restarting" { .Warn } else { .Danger })
+                                }
+                                hairline_h(mut v, "st-rule-$id")
+                            }
+                        }
+                    }
+                } catch { _ => txt(mut v, "bad-stacks", "Could not parse stacks") }
+            }
+        }
+        v.col("inspect", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: 10.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if s.stack_id.is_empty() {
+                txt(mut v, "pick", "Select a stack to inspect containers, images, and logs.")
+                return
+            }
+            v.row("sel-row", ui.Box { w: .Fill, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.row("sel-id", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                    glyph(mut v, "sel-ico", selected_stack_icon(s), 28.0)
+                    v.col("sel-copy", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        let sel_st = v.style(ui.Style.plain().with_font(ui.Font.sized(16.0, ui.FACE_SEMIBOLD)).with_color(ink(244u8, 246u8, 250u8)))
+                        v.text_box("sel", ellipsize_ui(selected_stack_name(s), 36), .Fill, .Hug, sel_st)
+                        mute_txt(mut v, "sel-sum", selected_stack_summary(s))
+                    }
+                }
+                v.row("acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    stack_action_btn(mut v, "start", "Start", "play", !stack_action_enabled(s, "start"), "start")
+                    stack_action_btn(mut v, "stop", "Stop", "square", !stack_action_enabled(s, "stop"), "stop")
+                    stack_action_btn(mut v, "restart", "Restart", "refresh-cw", !stack_action_enabled(s, "restart"), "restart")
+                    stack_action_btn(mut v, "pull", "Pull", "download", !stack_action_enabled(s, "pull"), "pull")
+                }
+            }
+            draw_action_error(s, mut v, theme)
+            v.row("panes", ui.Box { gap: 6.0 }) { mut v =>
+                ui.kit.button(mut v, "p-detail", "Details", ui.kit.ButtonStyle { kind: if s.inspect_pane == 0 { .Primary } else { .Secondary }, size: .Sm }, theme, .Inspect { pane: 0 })
+                ui.kit.button(mut v, "p-compose", "compose.yml", ui.kit.ButtonStyle { kind: if s.inspect_pane == 1 { .Primary } else { .Secondary }, size: .Sm }, theme, .Inspect { pane: 1 })
+                ui.kit.button(mut v, "p-env", ".env (redacted)", ui.kit.ButtonStyle { kind: if s.inspect_pane == 2 { .Primary } else { .Secondary }, size: .Sm }, theme, .Inspect { pane: 2 })
+                ui.kit.button(mut v, "p-creds", "Credentials", ui.kit.ButtonStyle { kind: if s.inspect_pane == 4 { .Primary } else { .Secondary }, size: .Sm }, theme, .Inspect { pane: 4 })
+                ui.kit.button(mut v, "p-logs", "Recent logs", ui.kit.ButtonStyle { kind: if s.inspect_pane == 3 { .Primary } else { .Secondary }, size: .Sm }, theme, .Inspect { pane: 3 })
+            }
+            let compose = jstr(cursor_of(s.config), "compose")
+            let env = jstr(cursor_of(s.config), "env")
+            let logs = jstr(cursor_of(s.logs), "logs")
+            if s.inspect_pane == 0 {
+                v.scroll("details-scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                    draw_stack_details(s, mut v, theme)
+                }
+            } else if s.inspect_pane == 1 {
+                let compose_text = if compose.is_empty() { "No compose.yml loaded." } else { compose }
+                fill_reader_card(mut v, "compose", "compose.yml", compose_text, false, reader_h, theme) { mut v =>
+                    draw_code_reader(s, mut v, "compose", compose_text, false)
+                }
+            } else if s.inspect_pane == 2 {
+                let env_text = if env.is_empty() { "No .env loaded." } else { env }
+                fill_reader_card(mut v, "env", ".env (redacted)", env_text, false, reader_h, theme) { mut v =>
+                    draw_code_reader(s, mut v, "env", env_text, true)
+                }
+            } else if s.inspect_pane == 4 {
+                v.scroll("creds-scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                    draw_credentials(s, mut v, theme)
+                }
+            } else {
+                let logs_text = if logs.is_empty() { "No logs yet." } else { logs }
+                fill_reader_card(mut v, "logs", "Recent logs", logs_text, true, reader_h, theme) { mut v =>
+                    draw_code_reader(s, mut v, "logs", logs_text, false)
+                }
+            }
+        }
+    }
+}
+
+priv fn selected_stack_name(s: Model) -> str {
+    try {
+        if cursor_of(s.stacks).get_field("stacks")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == s.stack_id {
+                    let name = jstr(el, "name")
+                    if !name.is_empty() { return name }
+                }
+            }
+        }
+        s.stack_id.clone()
+    } catch { _ => s.stack_id.clone() }
+}
+
+priv fn selected_stack_icon(s: Model) -> str {
+    try {
+        if cursor_of(s.stacks).get_field("stacks")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == s.stack_id { return icon_key(jstr(el, "icon"), s.stack_id) }
+            }
+        }
+        s.stack_id.clone()
+    } catch { _ => s.stack_id.clone() }
+}
+
+priv fn draw_action_error(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    if s.action_error.is_empty() || s.action_error_stack != s.stack_id { return }
+    v.col("act-err", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        hairline_h(mut v, "err-rule")
+        v.row("err-h", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            chip(mut v, "err-pill", "Error", .Danger)
+            let sum_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_MEDIUM)).with_color(ink(255u8, 226u8, 228u8)))
+            v.text_box("err-sum", s.action_error_summary, .Fill, .Hug, sum_st)
+            ui.kit.button(mut v, "err-copy", "Copy", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, theme, .CopyFile { kind: "error" })
+            ui.kit.button(mut v, "err-x", "Dismiss", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme, Msg.DismissActionError)
+        }
+        let lines = s.action_error.lines()
+        let pane = v.style(ui.Style {
+            bg: .Some(ink(14u8, 16u8, 22u8))
+            radius: 8.0
+            pad: ui.Insets.xy(8.0, 8.0)
+            clip_children: true
+        })
+        v.scroll("err-view", ui.Box { w: .Fill, h: .Fixed { pt: 132.0 }, gap: 3.0, style: pane }) { mut v =>
+            if lines.is_empty() {
+                draw_code_row(mut v, 0, "1", s.action_error, false, true)
+            } else {
+                let vis: u64 = 0
+                for i in 0..lines.len() {
+                    let chunks = wrap_code_line(lines[i].clone(), CODE_WRAP)
+                    for c in 0..chunks.len() {
+                        draw_code_row(mut v, vis, ui_u64_str(i + 1), chunks[c].clone(), false, c == 0)
+                        vis += 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_stack_details(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let _ = theme
+    draw_section(mut v, "details", "Container details", "Name, ID, image, digest, status, ports, networks, and compose project") { mut v =>
+        try {
+            if cursor_of(s.stacks).get_field("stacks")? is .Some(list) {
+                let cur = list
+                while cur.next_elem()? is .Some(el) {
+                    if jstr(el, "id") == s.stack_id {
+                        if el.get_field("containers")? is .Some(rows) {
+                            let rc = rows
+                            let i: u64 = 0
+                            while rc.next_elem()? is .Some(c) {
+                                let icon = icon_key(jstr(c, "icon"), jstr(c, "name"))
+                                let display = jstr(c, "display")
+                                let label = if display.is_empty() { jstr(c, "name") } else { display }
+                                let alert = jstr(c, "alert")
+                                let state = jstr(c, "state")
+                                let image = jstr(c, "image")
+                                let digest = if jstr(c, "digest").is_empty() { image_digest_ui(image) } else { jstr(c, "digest") }
+                                let ports = jstr(c, "ports")
+                                let networks = jstr(c, "networks")
+                                let project = jstr(c, "project")
+                                let service = jstr(c, "service")
+                                let service_name = if service.is_empty() { jstr(c, "name") } else { service.clone() }
+                                let via_vpn = jbool(c, "via_vpn")
+                                let gateway = lower_contains(service_name, "gluetun") || lower_contains(jstr(c, "name"), "gluetun")
+                                v.col("det$i", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                    v.row("crow$i", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0), style: dense_row_style(mut v, false) }) { mut v =>
+                                        glyph(mut v, "cico", icon, 24.0)
+                                        v.col("cmeta", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                            let name_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).with_color(ink(244u8, 246u8, 250u8)))
+                                            v.text_box("cname", ellipsize_ui(label, 32), .Fill, .Hug, name_st)
+                                            mute_txt(mut v, "cid", ellipsize_ui(jstr(c, "name"), 42))
+                                            mute_txt(mut v, "cstat", ellipsize_ui(jstr(c, "status"), 42))
+                                        }
+                                        chip(mut v, "cstate", pretty_status(state), if state == "running" { .Ok } else if state == "restarting" { .Warn } else { .Danger })
+                                        if alert == "error" { chip(mut v, "calert", "Error", .Danger) }
+                                        else if alert == "warn" { chip(mut v, "calert", "Warning", .Warn) }
+                                    }
+                                    detail_field(mut v, "name", "Container name", jstr(c, "name"))
+                                    detail_field(mut v, "cid", "Container ID", short_container_id_ui(jstr(c, "id")))
+                                    detail_field(mut v, "img", "Image", if image.is_empty() { "unavailable" } else { image_ref_ui(image) })
+                                    detail_field(mut v, "dig", "Digest", if digest.is_empty() { "unavailable" } else { digest })
+                                    detail_field(mut v, "st", "Status", jstr(c, "status"))
+                                    detail_field(mut v, "ports", "Ports", if ports.is_empty() { "none" } else { ports })
+                                    detail_field(mut v, "nets", "Networks", if networks.is_empty() { "none" } else { networks })
+                                    if !project.is_empty() { detail_field(mut v, "proj", "Compose project", project) }
+                                    if !service_name.is_empty() { detail_field(mut v, "svc", "Compose service", service_name) }
+                                    draw_service_vpn(s, mut v, theme, service_name, label, via_vpn, gateway)
+                                    hairline_h(mut v, "crow-rule$i")
+                                }
+                                i += 1
+                            }
+                            if i == 0 { txt(mut v, "nodet", "No containers reported for this stack.") }
+                        }
+                    }
+                }
+            }
+        } catch { _ => txt(mut v, "baddet", "Could not parse container details") }
+    }
+}
+
+priv fn lower_contains(text: str, needle: str) -> bool {
+    lower_ascii_ui(text).contains(needle)
+}
+
+priv fn settle_service_vpn(mut s: Model, stacks: str) {
+    if s.vpn_route_status != "Applying…" { return }
+    try {
+        if cursor_of(stacks).get_field("stacks")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == s.vpn_route_stack || jstr(el, "name") == s.vpn_route_stack {
+                    if el.get_field("containers")? is .Some(rows) {
+                        let rc = rows
+                        while rc.next_elem()? is .Some(c) {
+                            let service = jstr(c, "service")
+                            let name = jstr(c, "name")
+                            if service == s.vpn_route_service || name == s.vpn_route_service {
+                                if jbool(c, "via_vpn") == s.vpn_route_on {
+                                    s.vpn_route_stack = ""
+                                    s.vpn_route_service = ""
+                                    s.vpn_route_status = ""
+                                }
+                                return
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } catch { std.json.Bad => () }
+}
+
+priv fn fail_service_vpn(mut s: Model, notice: str) {
+    if s.vpn_route_status == "Applying…" && notice.starts_with("err:") {
+        s.vpn_route_stack = ""
+        s.vpn_route_service = ""
+        s.vpn_route_status = ""
+    }
+}
+
+priv fn draw_service_vpn(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, service: str, label: str, via_vpn: bool, gateway: bool) {
+    if service.is_empty() { return }
+    if gateway {
+        v.row("vpn-gate", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            chip(mut v, "vpn-gate-chip", "VPN gateway", .Accent)
+            mute_txt(mut v, "vpn-gate-note", "Gluetun stays the tunnel. Route other services through it.")
+        }
+        return
+    }
+    let locked = locked_of(s)
+    let toggle = "Route $label via VPN"
+    let asking = s.vpn_route_stack == s.stack_id && s.vpn_route_service == service
+    v.col("vpn-route", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        v.row("vpn-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            if locked {
+                chip(mut v, "vpn-lock", if via_vpn { "VPN" } else { "Direct" }, if via_vpn { .Accent } else { .Neutral })
+            } else {
+                ui.kit.switch_compact(mut v, "vpn-sw", toggle, via_vpn, .AskServiceVpn { stack: s.stack_id.clone(), service: service.clone(), via_vpn: !via_vpn }, theme)
+            }
+            if asking && !s.vpn_route_status.is_empty() {
+                mute_txt(mut v, "vpn-st", s.vpn_route_status)
+            }
+        }
+        if asking && s.vpn_route_status != "Applying…" {
+            let action = if s.vpn_route_on { "route $label through Gluetun" } else { "take $label off the VPN" }
+            v.row("vpn-ask", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                txt(mut v, "vpn-q", "Confirm: $action? This recreates only $service.")
+                pulse_btn(mut v, "vpn-yes", "Confirm", "checkmark", "primary", locked, 28.0, Msg.ConfirmServiceVpn)
+                pulse_btn(mut v, "vpn-no", "Cancel", "xmark", "ghost", locked, 28.0, Msg.CancelServiceVpn)
+            }
+        }
+    }
+}
+
+priv fn short_container_id_ui(id: str) -> str {
+    if id.len() <= 12 { return id.clone() }
+    id[0..12].clone()
+}
+
+priv fn detail_field(mut v: ui.View<Msg>, key: str, label: str, value: str) {
+    let label_w = if mobile_view(v.width()) { 64.0 } else { 128.0 }
+    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Start }) { mut v =>
+        v.col("lbl", ui.Box { w: .Fixed { pt: label_w } }) { mut v =>
+            mute_txt(mut v, "$key-l", label)
+        }
+        txt(mut v, "$key-v", if value.is_empty() { "—" } else { value.clone() })
+    }
+}
+
+priv fn catalog_vpn_default(s: Model, id: str) -> bool {
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == id { return jbool(el, "vpn") }
+            }
+        }
+        false
+    } catch { _ => false }
+}
+
+priv fn catalog_cat_title(cat: str) -> str {
+    category_label_ui(cat)
+}
+
+priv fn catalog_json_images(el: std.json.Cursor) -> str {
+    let out: str = ""
+    try {
+        if el.get_field("images")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(img) {
+                let value = img.as_str()?
+                if value.is_empty() { continue }
+                if !out.is_empty() { out.push(", ") }
+                out.push(value)
+            }
+        }
+    } catch { _ => () }
+    if out.is_empty() { jstr(el, "image") } else { out }
+}
+
+priv fn catalog_detail_btn(mut v: ui.View<Msg>, key: str, name: str, id: str) {
+    let _ = name
+    pulse_btn(mut v, key, "Info", "", "ghost", false, 26.0, .ToggleCatalogDetail { id: id.clone() })
+}
+
+priv fn catalog_link_btn(mut v: ui.View<Msg>, key: str, label: str, url: str) {
+    if url.is_empty() { return }
+    let enabled = url.starts_with("http://") || url.starts_with("https://")
+    if !enabled { return }
+    let icon = if label == "GitHub" { "github" } else { "globe" }
+    pulse_btn(mut v, key, label, icon, "open", false, 28.0, .OpenApp { url: url.clone() })
+}
+
+priv fn catalog_check_mark(mut v: ui.View<Msg>, key: str, checked: bool, muted: bool) {
+    let fill = if checked {
+        if muted { ink(58u8, 64u8, 76u8) } else { ink(196u8, 22u8, 42u8) }
+    } else { ink(14u8, 16u8, 20u8) }
+    let st = v.style(ui.Style {
+        radius: 4.0
+        border_w: if checked { 0.0 } else { 1.5 }
+        bg: .Some(fill)
+        border: .Some(if muted { ink(78u8, 86u8, 102u8) } else { ink(120u8, 128u8, 144u8) })
+        opacity: if muted { 0.7 } else { 1.0 }
+    })
+    v.stack(key, ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: st }) { mut v =>
+        if checked {
+            let mark = v.style(ui.Style {
+                font: ui.Font.sized(11.0, ui.FACE_BOLD)
+                color: .Some(if muted { ink(196u8, 202u8, 214u8) } else { ink(255u8, 236u8, 238u8) })
+                text_align: .Some(ui.TextAlign.Center)
+            })
+            v.text_box("mark", "✓", .Fill, .Fill, mark)
+        }
+    }
+}
+
+priv fn catalog_card_motion(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        animate: true
+        transition: .Curve(motion.Spring { duration: 0.28, bounce: 0.0 })
+    })
+}
+
+priv fn catalog_expand_actions(mut v: ui.View<Msg>, id: str, installed: bool, selected: bool, locked: bool) {
+    if installed {
+        pulse_btn(mut v, "done", "Installed", "checkmark", "secondary", true, 28.0, Msg.AckHealth)
+    } else {
+        pulse_btn(mut v, "detail-select", if selected { "Selected" } else { "Select" }, if selected { "checkmark" } else { "plus" }, if selected { "primary" } else { "secondary" }, locked, 28.0, .ToggleCatalogPick { id: id.clone() })
+        pulse_btn(mut v, "detail-install", "Install", "download", "primary", locked, 28.0, .InstallOne { id: id.clone() })
+    }
+}
+
+priv fn draw_catalog_expanded(s: Model, mut v: ui.View<Msg>, id: str, name: str, desc: str, cat: str, vpn: bool, locked: bool, card_w: f32) {
+    let installed = catalog_installed(s, id)
+    let selected = !installed && catalog_picked_has(s, id)
+    let narrow = mobile_view(v.width())
+    let source = ""
+    let images = ""
+    let homepage = ""
+    let github = ""
+    let subdomain = ""
+    let port: u64 = 0
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == id {
+                    source = jstr(el, "source")
+                    images = catalog_json_images(el)
+                    homepage = jstr(el, "homepage")
+                    github = jstr(el, "github")
+                    subdomain = jstr(el, "subdomain")
+                    port = ju64(el, "port")
+                    break
+                }
+            }
+        }
+    } catch { _ => () }
+    let desc_st = v.style(ui.Style.plain().with_font(catalog_expand_desc_font()).with_color(ink(214u8, 220u8, 230u8)))
+    let desc_lines = catalog_desc_lines(mut v, desc, card_w, false)
+    v.col("cat-$id", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: compact_card_style(mut v, selected) }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
+            glyph(mut v, "ico", id, 26.0)
+            let title_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                radius: 4.0
+                pad: ui.Insets.xy(2.0, 0.0)
+                color: .Some(ink(244u8, 246u8, 250u8))
+                font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+            })
+            v.button_box("title", name, .Fill, .Fixed { pt: 28.0 }, title_st, Msg.CloseCatalogDetail)
+            pulse_btn(mut v, "collapse", "Collapse", "chevron-up", "ghost", false, 28.0, Msg.CloseCatalogDetail)
+        }
+        draw_text_lines(mut v, "desc", desc_lines, 16.0, desc_st)
+        v.row("tags", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center }) { mut v =>
+            chip(mut v, "cat", catalog_cat_title(cat), .Neutral)
+            if vpn { chip(mut v, "vpn", "VPN", .Accent) }
+            if !source.is_empty() && source != "modules" { chip(mut v, "src", source, .Neutral) }
+            if installed { chip(mut v, "inst", "Installed", .Ok) }
+            else if selected { chip(mut v, "sel", "Selected", .Accent) }
+        }
+        catalog_detail_image(mut v, images, card_w)
+        let tracks_2: [ui.GridTrack; 2] = [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]
+        v.grid("meta", ui.Box { w: .Fill, gap: 6.0 }, tracks_2) { mut v =>
+            catalog_kv(mut v, "port", "Port", if port == 0 { "" } else { ui_u64_str(port) })
+            catalog_kv(mut v, "stack", "Stack", if subdomain.is_empty() { id.clone() } else { subdomain.clone() })
+        }
+        if narrow && (!homepage.is_empty() || !github.is_empty()) {
+            v.row("links", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center }) { mut v =>
+                catalog_link_btn(mut v, "home", "Homepage", homepage)
+                catalog_link_btn(mut v, "git", "GitHub", github)
+            }
+        }
+        v.spacer("exp-gap", .Fill, .Fill)
+        v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center }) { mut v =>
+            if !narrow {
+                catalog_link_btn(mut v, "home", "Homepage", homepage)
+                catalog_link_btn(mut v, "git", "GitHub", github)
+            }
+            v.spacer("act-gap", .Fill, .Hug)
+            catalog_expand_actions(mut v, id, installed, selected, locked)
+        }
+    }
+}
+
+priv fn draw_catalog_row(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, id: str, name: str, desc: str, cat: str, vpn: bool, locked: bool, card_w: f32, compact_h: f32) {
+    let installed = catalog_installed(s, id)
+    let selected = !installed && catalog_picked_has(s, id)
+    let narrow = mobile_view(v.width())
+    let expanded = s.catalog_detail == id
+    v.stack("cat-card-$id", ui.Box { w: .Fill, h: .Fixed { pt: compact_h }, style: catalog_card_motion(mut v) }) { mut v =>
+    v.spring_size()
+    let card_hit = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        color: .Some(ui.Color.clear())
+        pad: ui.Insets.zero()
+        font: ui.Font.sized(0.0, 0u8)
+    })
+    v.button_box("card", name, .Fill, .Fill, card_hit, .ToggleCatalogDetail { id: id.clone() })
+    if expanded {
+        draw_catalog_expanded(s, mut v, id, name, desc, cat, vpn, locked, card_w)
+    } else {
+    let badge_below = catalog_badge_below(mut v, name, cat, card_w, narrow)
+    let shown = catalog_title_shown(mut v, name, cat, card_w, narrow)
+    let truncated = shown != name
+    v.col("cat-$id", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: compact_card_style(mut v, selected) }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center }) { mut v =>
+            if installed {
+                catalog_check_mark(mut v, "pick-$id", true, true)
+            } else {
+                v.stack("pick-$id", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 } }) { mut v =>
+                    let hit = v.style(ui.Style {
+                        bg: .Some(ui.Color.clear())
+                        color: .Some(ui.Color.clear())
+                        pad: ui.Insets.zero()
+                    })
+                    v.button_box("hit", "Select $name", .Fill, .Fill, hit, .ToggleCatalogPick { id: id.clone() })
+                    catalog_check_mark(mut v, "box", selected, false)
+                }
+            }
+            glyph(mut v, "ico", id, 24.0)
+            let title_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                radius: 4.0
+                pad: ui.Insets.xy(2.0, 0.0)
+                color: .Some(ink(244u8, 246u8, 250u8))
+                font: catalog_title_font()
+            })
+            let title_hot = v.hover_within(v.scope_id().child("title-wrap"))
+            v.stack("title-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 } }) { mut v =>
+                v.button_box("title", shown, .Fill, .Fill, title_st, .ToggleCatalogDetail { id: id.clone() })
+                v.describe(0u8, name)
+                if truncated && title_hot { ui.kit.tooltip(mut v, "title-tip", name, theme) }
+            }
+            if narrow { catalog_detail_btn(mut v, "info", name, id) }
+            if !narrow && !badge_below { chip(mut v, "cat", catalog_cat_title(cat), .Neutral) }
+        }
+        if badge_below {
+            v.row("badge", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center }) { mut v =>
+                chip(mut v, "cat", catalog_cat_title(cat), .Neutral)
+            }
+        }
+        let desc_st = v.style(ui.Style.plain().with_font(catalog_desc_font()).with_color(ink(156u8, 164u8, 176u8)))
+        draw_text_lines(mut v, "desc", catalog_desc_lines(mut v, desc, card_w, true), 14.0, desc_st)
+        v.spacer("desc-gap", .Fill, .Fill)
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 8.0, align: .Center }) { mut v =>
+            if narrow { chip(mut v, "cat", catalog_cat_title(cat), .Neutral) }
+            if vpn { chip(mut v, "vpn", "VPN", .Accent) }
+            v.spacer("foot-gap", .Fill, .Hug)
+            if !narrow { catalog_detail_btn(mut v, "info", name, id) }
+            if installed {
+                let (bg, border, fg) = chip_colors(.Ok)
+                let inst_st = v.style(ui.Style {
+                    bg: .Some(bg)
+                    border: .Some(border)
+                    border_w: 1.0
+                    radius: 999.0
+                    corners: .Capsule
+                    pad: ui.Insets.xy(8.0, 0.0)
+                    color: .Some(fg)
+                    font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+                })
+                v.button_box("inst", "Installed", .Hug, .Fixed { pt: 20.0 }, inst_st, Msg.AckHealth)
+            } else {
+                pulse_btn(mut v, "one-$id", "Install", "download", if selected { "primary" } else { "secondary" }, locked, 26.0, .InstallOne { id: id.clone() })
+            }
+        }
+    }
+    }
+    }
+}
+
+priv fn catalog_visible_ids(s: Model) -> Vec<str> {
+    let ids: Vec<str> = []
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                let id = jstr(el, "id")
+                let name = jstr(el, "name")
+                let desc = jstr(el, "description")
+                let cat = jstr(el, "category")
+                let q_ok = matches_search(name, s.catalog_q) || matches_search(desc, s.catalog_q) || matches_search(id, s.catalog_q)
+                if app_matches_filters(s.catalog_filter_sel, cat, catalog_shown_vpn(s, id, jbool(el, "vpn"))) && q_ok { ids.push(id) }
+            }
+        }
+    } catch { _ => () }
+    ids
+}
+
+priv fn draw_catalog_id(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, id: str, locked: bool, card_w: f32, compact_h: f32) {
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                if jstr(el, "id") == id {
+                    draw_catalog_row(s, mut v, theme, id, jstr(el, "name"), jstr(el, "description"), jstr(el, "category"), catalog_shown_vpn(s, id, jbool(el, "vpn")), locked, card_w, compact_h)
+                    return
+                }
+            }
+        }
+    } catch { _ => txt(mut v, "bad-card-$id", "Could not parse catalog") }
+}
+
+priv fn draw_catalog_board(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, cols: u64, locked: bool) {
+    let ids = catalog_visible_ids(s)
+    let n = if cols < 1 { 1 } else { cols }
+    let col_w = catalog_col_width(v.width(), n)
+    let narrow = mobile_view(v.width())
+    let places = catalog_pack(ids, s.catalog_detail, n)
+    v.col("cat-grid", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        let last = catalog_max_row(places)
+        let row: u64 = 0
+        while !places.is_empty() && row <= last {
+            let compact_h = catalog_row_height(s, mut v, places, row, s.catalog_detail, col_w, narrow)
+            v.row("cat-row-$row", ui.Box { w: .Fill, gap: 8.0, align: .Start }) { mut v =>
+                let col: u64 = 0
+                while col < n {
+                    let place = catalog_place_at(places, row, col)
+                    if place.span > 0 {
+                        let slot_w = catalog_span_width(col_w, place.span)
+                        v.col("slot-$row-$col", ui.Box { w: .Fixed { pt: slot_w }, h: .Fixed { pt: compact_h } }) { mut v =>
+                            draw_catalog_id(s, mut v, theme, place.id, locked, slot_w, compact_h)
+                        }
+                        col += place.span
+                    } else {
+                        v.spacer("pad-$row-$col", .Fixed { pt: col_w }, .Fixed { pt: 1.0 })
+                        col += 1
+                    }
+                }
+            }
+            row += 1
+        }
+    }
+}
+
+priv fn draw_catalog(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let locked = jbool(cursor_of(s.health), "readonly")
+    let shown: u64 = 0
+    try {
+        if cursor_of(s.catalog).get_field("apps")? is .Some(list) {
+            let cur = list
+            while cur.next_elem()? is .Some(el) {
+                let name = jstr(el, "name")
+                let desc = jstr(el, "description")
+                let id = jstr(el, "id")
+                let q_ok = matches_search(name, s.catalog_q) || matches_search(desc, s.catalog_q) || matches_search(id, s.catalog_q)
+                if app_matches_filters(s.catalog_filter_sel, jstr(el, "category"), catalog_shown_vpn(s, jstr(el, "id"), jbool(el, "vpn"))) && q_ok { shown += 1 }
+            }
+        }
+    } catch { _ => () }
+    v.stack("catalog-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    v.col("catalog", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        draw_filter_toolbar(s, mut v, theme, true)
+        let cols = card_column_count(v.width())
+        draw_dense_list(mut v, "cat-list", "cat-rows", "cat-head", if shown == 1 { "1 module" } else { "$shown modules" }, "", false) { mut v =>
+            draw_catalog_board(s, mut v, theme, cols, locked)
+            if shown == 0 { txt(mut v, "cat-none", "No catalog apps match the current filters.") }
+        }
+    }
+    if !s.catalog_detail.is_empty() { v.key(.Escape, ui.Mods {}, Msg.CloseCatalogDetail) }
+    draw_filter_popover(s, mut v, theme, true)
+    }
+}
+
+priv fn vpn_status_label(s: Model) -> str {
+    if s.vpn_save_status == "saving" { "Saving…" }
+    else if s.vpn_save_status == "saved" { "✓ Saved" }
+    else if s.vpn_save_status == "err" {
+        if s.vpn_save_error.is_empty() { "Could not save VPN settings" } else { s.vpn_save_error.clone() }
+    } else { "" }
+}
+
+priv fn vpn_restart_label(s: Model) -> str {
+    if s.vpn_restart_status == "restarting" { "Restarting…" }
+    else if s.vpn_restart_status == "restarted" { "✓ Restarted" }
+    else if s.vpn_restart_status == "err" {
+        if s.vpn_restart_error.is_empty() { "Could not restart Gluetun" } else { s.vpn_restart_error.clone() }
+    } else { "" }
+}
+
+priv fn vpn_inline_status(mut v: ui.View<Msg>, key: str, label: str, ok: bool, err: bool) {
+    if label.is_empty() { return }
+    if ok { chip(mut v, key, label, .Ok) }
+    else if err { chip(mut v, key, label, .Danger) }
+    else {
+        let st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_SEMIBOLD)).with_color(ink(214u8, 186u8, 190u8)))
+        v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
+            v.text_box("txt", label, .Hug, .Hug, st)
+        }
+    }
+}
+
+pub fn vpn_ui_json(s: Model) -> str {
+    let needs = if s.vpn_needs_restart { "true" } else { "false" }
+    let confirm = if s.vpn_restart_confirm { "true" } else { "false" }
+    "{\"save\":\"${json_escape_ui(s.vpn_save_status)}\",\"restart\":\"${json_escape_ui(s.vpn_restart_status)}\",\"needs_restart\":$needs,\"confirm\":$confirm,\"save_error\":\"${json_escape_ui(s.vpn_save_error)}\",\"restart_error\":\"${json_escape_ui(s.vpn_restart_error)}\"}"
+}
+
+priv fn vpn_field(mut v: ui.View<Msg>, key: str, field: str, label: str, value: str, save_field: str, save_status: str, send: |move str| -> Msg) {
+    v.col(key, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.row("lbl-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            mute_txt(mut v, "lbl", label)
+            if save_field == field && !save_status.is_empty() {
+                vpn_inline_status(mut v, "field-st", save_status, save_status == "✓ Saved", save_status != "Saving…" && save_status != "✓ Saved")
+            }
+        }
+        v.field("in", label, value, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, send)
+    }
+}
+
+priv fn vpn_secret_value(s: Model, which: str) -> str {
+    let c = cursor_of(s.vpn_secrets)
+    if which == "wg" { jstr(c, "wireguard_private_key") } else { jstr(c, "openvpn_password") }
+}
+
+priv fn vpn_secret_field(s: Model, mut v: ui.View<Msg>, key: str, field: str, label: str, which: str, typed: str, revealed: bool, save_field: str, save_status: str, send: |move str| -> Msg) {
+    let secret = vpn_secret_value(s, which)
+    let shown = if !typed.is_empty() { typed.clone() }
+        else if revealed && !secret.is_empty() { secret.clone() }
+        else if (which == "wg" && s.vpn_wg_set) || (which != "wg" && s.vpn_pass_set) { "••••••••" }
+        else { "" }
+    v.col(key, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.row("lbl-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            mute_txt(mut v, "lbl", label)
+            if save_field == field && !save_status.is_empty() {
+                vpn_inline_status(mut v, "field-st", save_status, save_status == "✓ Saved", save_status != "Saving…" && save_status != "✓ Saved")
+            }
+        }
+        v.row("secret-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.field("in", label, shown, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, send)
+            if revealed {
+                pulse_btn(mut v, "hide", "Hide", "eye-off", "secondary", false, 32.0, .HideVpnSecret { which: which.clone() })
+            } else {
+                pulse_btn(mut v, "rev", "Reveal", "eye", "secondary", false, 32.0, .RevealVpnSecret { which: which.clone() })
+            }
+            pulse_btn(mut v, "copy", "Copy", "copy", "primary", false, 32.0, .CopyVpnSecret { which: which.clone() })
+        }
+    }
+}
+
+priv fn draw_credentials(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    draw_section(mut v, "creds", "Credentials", "Masked by default. Reveal to inspect, Copy to grab.") { mut v =>
+        try {
+            if cursor_of(s.credentials).get_field("services")? is .Some(list) {
+                let cur = list
+                let svc_i: u64 = 0
+                let flat: u64 = 0
+                while cur.next_elem()? is .Some(svc) {
+                    let svc_id = jstr(svc, "id")
+                    let svc_name = jstr(svc, "name")
+                    if svc_i > 0 {
+                        v.spacer("svc-gap$svc_i", .Fill, .Fixed { pt: 10.0 })
+                        hairline_h(mut v, "svc-rule$svc_i")
+                        v.spacer("svc-pad$svc_i", .Fill, .Fixed { pt: 10.0 })
+                    }
+                    v.col("svcblk$svc_i", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+                        v.row("svc$svc_i", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            glyph(mut v, "sico", icon_key(jstr(svc, "icon"), svc_id), 22.0)
+                            txt(mut v, "sname", if svc_name.is_empty() { svc_id.clone() } else { svc_name })
+                        }
+                        let shown_n: u64 = 0
+                        if svc.get_field("fields")? is .Some(fields) {
+                            let fc = fields
+                            while fc.next_elem()? is .Some(field) {
+                                let key = jstr(field, "key")
+                                let label = jstr(field, "label")
+                                let value = jstr(field, "value")
+                                let secret = jbool(field, "secret")
+                                let rid = "$svc_id:$key"
+                                let shown = if secret && !cred_shown(s, rid) { "••••••••••••" } else if value.is_empty() { "—" } else { value.clone() }
+                                v.row("cf$flat", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0), style: dense_row_style(mut v, false) }) { mut v =>
+                                    v.col("cmeta", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                        mute_txt(mut v, "cl", if label.is_empty() { key.clone() } else { label })
+                                        txt(mut v, "cv", shown)
+                                    }
+                                    if secret {
+                                        if cred_shown(s, rid) {
+                                            ui.kit.button(mut v, "hide", "Hide", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, theme, .HideCred { id: rid.clone() })
+                                        } else {
+                                            ui.kit.button(mut v, "rev", "Reveal", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, theme, .RevealCred { id: rid.clone() })
+                                        }
+                                    }
+                                    ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme, .CopyCred { ix: flat })
+                                }
+                                shown_n += 1
+                                flat += 1
+                            }
+                        }
+                        if shown_n == 0 { mute_txt(mut v, "nocredsvc", "Managed inside app (no .env credentials)") }
+                    }
+                    svc_i += 1
+                }
+                if svc_i == 0 { txt(mut v, "nocred", "No credentials reported for this stack.") }
+            } else {
+                txt(mut v, "nocred2", "No credentials loaded.")
+            }
+        } catch { _ => txt(mut v, "badcred", "Could not parse credentials") }
+    }
+}
+
+priv fn draw_gluetun_status(s: Model, mut v: ui.View<Msg>) {
+    let c = cursor_of(s.vpn)
+    let ok = jbool(c, "gluetun_ok")
+    draw_section(mut v, "glu", "Gluetun", "Live tunnel status") { mut v =>
+        v.row("ghead", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            glyph(mut v, "g-ico", "gluetun", 28.0)
+            health_pill(mut v, "gok", if ok { "Tunnel Up" } else { "Unreachable" }, if ok { .Ok } else { .Danger })
+        }
+        let ip = vpn_plain(jstr(c, "public_ip"))
+        let loc = vpn_plain(jstr(c, "location"))
+        let detail = vpn_detail_line(jstr(c, "detail"), ok)
+        let ip_line = if ip.is_empty() {
+            if loc.is_empty() { "Public IP: unavailable" } else { "Location: $loc" }
+        } else if loc.is_empty() {
+            "Public IP: $ip"
+        } else {
+            "Public IP: $ip  ·  $loc"
+        }
+        let ip_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_REGULAR)).with_color(ink(232u8, 236u8, 242u8)))
+        v.button_box("ip", ip_line, .Fill, .Hug, ip_st, Msg.AckHealth)
+        if !detail.is_empty() {
+            v.button_box("detail", detail, .Fill, .Hug, ip_st, Msg.AckHealth)
+        }
+        let dep_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).with_color(ink(244u8, 246u8, 250u8)))
+        v.button_box("dep-h", "Dependent containers", .Fill, .Hug, dep_st, Msg.AckHealth)
+        v.col("deps", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            try {
+                if c.get_field("dependents")? is .Some(list) {
+                    let cur = list
+                    let i: u64 = 0
+                    while cur.next_elem()? is .Some(el) {
+                        let dep = el.as_str() ?? ""
+                        if vpn_dependent_ok(dep) {
+                            v.row("dep$i", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                                glyph(mut v, "dico", dep, 16.0)
+                                txt(mut v, "dname", dep)
+                            }
+                            i += 1
+                        }
+                    }
+                    if i == 0 { txt(mut v, "nodep", "No VPN dependents labeled yet.") }
+                }
+            } catch { _ => () }
+        }
+    }
+}
+
+priv fn draw_vpn(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let locked = locked_of(s)
+    let c = cursor_of(s.vpn)
+    v.grid("vpn-split", ui.Box { w: .Fill, gap: 16.0 }, [ui.GridTrack.fr(2.0), ui.GridTrack.fr(1.0)]) { mut v =>
+        draw_section(mut v, "vpn-cfg", "VPN settings", "Saved to the homelab .env. Blank secrets keep the current value.") { mut v =>
+            if locked { txt(mut v, "vpn-ro", "Read-only: VPN edits are blocked.") }
+            let save_label = vpn_status_label(s)
+            let restart_label = vpn_restart_label(s)
+            v.row("vpn-acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                vpn_inline_status(mut v, "vpn-save-st", save_label, s.vpn_save_status == "saved", s.vpn_save_status == "err")
+                v.spacer("vpn-acts-gap", .Fill, .Hug)
+                if s.vpn_restart_confirm {
+                    txt(mut v, "vpn-restart-q", "Restart Gluetun?")
+                    ui.kit.button(mut v, "vpn-restart-yes", "Confirm", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: locked }, theme, Msg.VpnRestartConfirm)
+                    ui.kit.button(mut v, "vpn-restart-no", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: locked }, theme, Msg.VpnRestartCancel)
+                } else if s.vpn_restart_status == "restarting" || s.vpn_restart_status == "restarted" || s.vpn_restart_status == "err" {
+                    vpn_inline_status(mut v, "vpn-restart-st", restart_label, s.vpn_restart_status == "restarted", s.vpn_restart_status == "err")
+                    if s.vpn_restart_status != "restarting" {
+                        ui.kit.button(mut v, "vpn-restart", "Restart Gluetun", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: locked }, theme, Msg.VpnRestart)
+                    }
+                } else if s.vpn_needs_restart {
+                    mute_txt(mut v, "vpn-apply-note", "Changes apply after restart")
+                    ui.kit.button(mut v, "vpn-restart-cta", "Restart Gluetun to apply latest settings", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: locked }, theme, Msg.VpnRestart)
+                } else {
+                    ui.kit.button(mut v, "vpn-restart", "Restart Gluetun", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: locked }, theme, Msg.VpnRestart)
+                }
+            }
+            vpn_field(mut v, "vpn-provider", "provider", "Provider", s.vpn_provider, s.vpn_save_field, save_label, { move text => .VpnProvider { text: move text } })
+            mute_txt(mut v, "prov-hint", "expressvpn, mullvad, protonvpn, nordvpn, surfshark, pia, custom")
+            v.row("vpn-type", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                mute_txt(mut v, "type-l", "VPN Type / Protocol")
+                ui.kit.button(mut v, "t-ovpn", "openvpn", ui.kit.ButtonStyle { kind: if s.vpn_type == "openvpn" { .Primary } else { .Secondary }, size: .Sm, disabled: locked }, theme, .VpnType { name: "openvpn" })
+                ui.kit.button(mut v, "t-wg", "wireguard", ui.kit.ButtonStyle { kind: if s.vpn_type == "wireguard" { .Primary } else { .Secondary }, size: .Sm, disabled: locked }, theme, .VpnType { name: "wireguard" })
+                if s.vpn_save_field == "type" && !save_label.is_empty() {
+                    vpn_inline_status(mut v, "type-st", save_label, s.vpn_save_status == "saved", s.vpn_save_status == "err")
+                }
+            }
+            vpn_field(mut v, "vpn-countries", "countries", "Server Country / Region", s.vpn_countries, s.vpn_save_field, save_label, { move text => .VpnCountries { text: move text } })
+            vpn_field(mut v, "vpn-regions", "regions", "Server regions", s.vpn_regions, s.vpn_save_field, save_label, { move text => .VpnRegions { text: move text } })
+            if s.vpn_type == "wireguard" {
+                vpn_secret_field(s, mut v, "vpn-wg-key", "wg-key", "WireGuard private key", "wg", s.vpn_wg_key, s.vpn_wg_reveal, s.vpn_save_field, save_label, { move text => .VpnWgKey { text: move text } })
+                vpn_field(mut v, "vpn-wg-addr", "wg-addr", "WireGuard addresses", s.vpn_wg_addr, s.vpn_save_field, save_label, { move text => .VpnWgAddr { text: move text } })
+            } else {
+                vpn_field(mut v, "vpn-user", "user", "OpenVPN username", s.vpn_user, s.vpn_save_field, save_label, { move text => .VpnUser { text: move text } })
+                vpn_secret_field(s, mut v, "vpn-pass", "pass", "OpenVPN password", "pass", s.vpn_pass, s.vpn_pass_reveal, s.vpn_save_field, save_label, { move text => .VpnPass { text: move text } })
+            }
+            mute_txt(mut v, "vpn-route-hint", "Route individual services through Gluetun from the Stacks page.")
+        }
+        v.col("rail", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            txt(mut v, "rail-h", "Health & Status")
+            hairline_h(mut v, "rail-rule")
+            draw_gluetun_status(s, mut v)
+            let tailscale = jstr(c, "tailscale")
+            if !tailscale.is_empty() {
+                draw_section(mut v, "ts", "Tailscale", "Host or container status") { mut v =>
+                    v.row("tsr", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        glyph(mut v, "ts-ico", "tailscale", 22.0)
+                        txt(mut v, "tsv", tailscale)
+                    }
+                }
+            }
+            let npm = jstr(c, "npm")
+            if !npm.is_empty() {
+                draw_section(mut v, "npm", "Nginx Proxy Manager", "Reverse proxy") { mut v =>
+                    v.row("npmr", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        glyph(mut v, "npm-ico", "npm", 22.0)
+                        txt(mut v, "npmv", npm)
+                    }
+                }
+            }
+            let caddy = jstr(c, "caddy")
+            if !caddy.is_empty() {
+                draw_section(mut v, "caddy", "Caddy", "caddy-docker-proxy") { mut v =>
+                    v.row("car", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        glyph(mut v, "cad-ico", "caddy", 22.0)
+                        txt(mut v, "cadv", caddy)
+                    }
+                }
+            }
+            let pihole = jstr(c, "pihole")
+            if !pihole.is_empty() {
+                draw_section(mut v, "pi", "Pi-hole", "DNS") { mut v =>
+                    v.row("pir", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        glyph(mut v, "pi-ico", "pihole", 22.0)
+                        txt(mut v, "piv", pihole)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Tab(ix) => {
+            s.tab = ix
+            s.filters_open = false
+            s.catalog_filters_open = false
+            s.catalog_detail = ""
+        }
+        .Search(text) => s.search = text
+        .CatalogSearch(text) => s.catalog_q = text
+        .ClearLauncherSearch => {
+            s.search = ""
+            cmds.focus(search_field_id("launcher"))
+        }
+        .ClearCatalogSearch => {
+            s.catalog_q = ""
+            cmds.focus(search_field_id("catalog"))
+        }
+        .ClearAppSearch => {
+            s.app_search = ""
+            cmds.focus(search_field_id("apps"))
+        }
+        .ToggleFilters => s.filters_open = !s.filters_open
+        .CloseFilters => s.filters_open = false
+        .ToggleFilter(name) => s.filter_sel = filter_toggle_sel(s.filter_sel, name)
+        .ClearFilters => {
+            s.filter_sel = []
+            s.filters_open = false
+        }
+        .AckHealth => ()
+        .ToggleCatalogFilters => s.catalog_filters_open = !s.catalog_filters_open
+        .CloseCatalogFilters => s.catalog_filters_open = false
+        .ToggleCatalogFilter(name) => s.catalog_filter_sel = filter_toggle_sel(s.catalog_filter_sel, name)
+        .ClearCatalogFilters => {
+            s.catalog_filter_sel = []
+            s.catalog_filters_open = false
+        }
+        .PickStack(id) => {
+            s.stack_id = id.clone()
+            s.cred_reveal = []
+            s.pending = "inspect:$id"
+        }
+        .PickCatalog(id) => {
+            catalog_toggle_pick(mut s, id)
+        }
+        .ToggleCatalogPick(id) => catalog_toggle_pick(mut s, id)
+        .ToggleCatalogDetail(id) => {
+            if s.catalog_detail == id { s.catalog_detail = "" }
+            else {
+                s.catalog_detail = id
+                s.catalog_filters_open = false
+            }
+        }
+        .CloseCatalogDetail => s.catalog_detail = ""
+        .ClearCatalogPick => {
+            s.catalog_picked = []
+            s.catalog_id = ""
+        }
+        .Subdomain(text) => s.subdomain = text
+        .ToggleInstallVpn => s.install_vpn = !s.install_vpn
+        .Action(name) => {
+            if stack_action_enabled(s, name) {
+                s.pending = "action:${s.stack_id}:$name"
+                s.action_busy = s.stack_id.clone()
+            }
+        }
+        .Inspect(pane) => s.inspect_pane = pane
+        .Install => {
+            if !s.catalog_id.is_empty() {
+                let sub = if s.subdomain.trim().is_empty() { s.catalog_id.clone() } else { s.subdomain.clone() }
+                s.pending = "install:${s.catalog_id}:$sub:${s.install_vpn}"
+            }
+        }
+        .InstallOne(id) => {
+            s.catalog_detail = ""
+            if !catalog_installed(s, id) {
+                s.catalog_id = id.clone()
+                s.subdomain = id.clone()
+                s.install_vpn = catalog_vpn_default(s, id)
+                s.pending = "install:$id:$id:${s.install_vpn}"
+            }
+        }
+        .InstallBatch => {
+            let ids = catalog_active_picks(s)
+            if ids.len() == 1 {
+                let id = ids[0].clone()
+                let sub = if s.subdomain.trim().is_empty() { id.clone() } else { s.subdomain.clone() }
+                s.pending = "install:$id:$sub:${s.install_vpn}"
+            } else if ids.len() > 1 {
+                s.pending = "install-batch:${catalog_join_ids(ids)}"
+            }
+        }
+        .Refresh => s.pending = "refresh"
+        .DismissNotice => {
+            s.notice = ""
+            s.toast_detail = false
+        }
+        .DismissActionError => {
+            s.action_error = ""
+            s.action_error_stack = ""
+            s.action_error_summary = ""
+        }
+        .ToggleToastDetail => s.toast_detail = !s.toast_detail
+        .OpenApp(url) => s.pending = "open:$url"
+        .InspectApp { id, stack, category } => {
+            if category == "custom-app" {
+                s.tab = 1
+                s.app_slug = id.clone()
+                s.app_creating = false
+                s.app_pane = 0
+                s.app_dirty = false
+                hydrate_app_form(mut s)
+                s.pending = "inspect-app:$id"
+            } else {
+                s.tab = 2
+                s.stack_id = stack.clone()
+                s.inspect_pane = 0
+                s.cred_reveal = []
+                s.pending = "inspect:$stack"
+            }
+        }
+        .ManageApp(slug) => {
+            s.tab = 1
+            s.app_slug = slug.clone()
+            s.app_creating = false
+            s.app_pane = 0
+            s.app_dirty = false
+            hydrate_app_form(mut s)
+            s.pending = "inspect-app:$slug"
+        }
+        .AppSearch(text) => s.app_search = text
+        .PickApp(slug) => {
+            s.app_slug = slug.clone()
+            s.app_creating = false
+            s.app_pane = 0
+            s.app_dirty = false
+            s.app_confirm = ""
+            s.app_confirm_id = ""
+            hydrate_app_form(mut s)
+            s.pending = "inspect-app:$slug"
+        }
+        .AppPane(pane) => s.app_pane = pane
+        .AppField { field, text } => app_edit_field(mut s, field, text, mut cmds)
+        .AppToggle(name) => app_toggle(mut s, name)
+        .AppAutosave(gen) => {
+            if gen == s.app_edit_gen { app_begin_save(mut s) }
+        }
+        .AppFlush => app_begin_save(mut s)
+        .AppCreate => app_begin_create(mut s)
+        .AppDeploy => {
+            if !s.app_slug.is_empty() && !locked_of(s) { s.pending = "app-deploy:${s.app_slug}" }
+        }
+        .AppAction(name) => {
+            if !s.app_slug.is_empty() && !locked_of(s) { s.pending = "app-action:${s.app_slug}:$name" }
+        }
+        .AppDelete => {
+            s.app_confirm = "delete"
+            s.app_confirm_id = s.app_slug.clone()
+        }
+        .AppRollback(id) => {
+            s.app_confirm = "rollback"
+            s.app_confirm_id = id
+        }
+        .AppRotate => {
+            s.app_confirm = "rotate"
+            s.app_confirm_id = s.app_slug.clone()
+        }
+        .AppEnvDelete(key) => {
+            s.app_confirm = "env-delete"
+            s.app_confirm_id = key
+        }
+        .AppCancel => {
+            s.app_confirm = ""
+            s.app_confirm_id = ""
+        }
+        .AppConfirm => app_confirm_now(mut s)
+        .AppEnvKey(text) => s.app_env_key = text
+        .AppEnvVal(text) => s.app_env_val = text
+        .AppEnvAdd => app_env_add(mut s)
+        .AppEnvSensitive(key) => app_env_toggle_sensitive(mut s, key)
+        .AppLogKind(kind) => {
+            s.app_log_kind = kind.clone()
+            s.pending = "app-logs:${s.app_slug}:$kind"
+        }
+        .AppNewField { field, text } => app_new_field(mut s, field, text)
+        .AppNewMode(mode) => s.new_mode = mode
+        .CopyText(kind) => s.pending = "copytext:$kind"
+        .VpnProvider(text) => {
+            s.vpn_provider = text
+            s.vpn_save_field = "provider"
+            s.vpn_edit_gen += 1
+            s.vpn_dirty = vpn_form_changed(s)
+            if s.vpn_save_status == "saved" { s.vpn_save_status = "" }
+            if s.vpn_dirty { cmds.after(std.time.millis(600), .VpnAutosave { gen: s.vpn_edit_gen }) }
+        }
+        .VpnType(name) => {
+            if s.vpn_type != name {
+                s.vpn_type = name
+                s.vpn_save_field = "type"
+                s.vpn_edit_gen += 1
+                vpn_begin_save(mut s)
+            }
+        }
+        .VpnCountries(text) => {
+            s.vpn_countries = text
+            s.vpn_save_field = "countries"
+            s.vpn_edit_gen += 1
+            s.vpn_dirty = vpn_form_changed(s)
+            if s.vpn_save_status == "saved" { s.vpn_save_status = "" }
+            if s.vpn_dirty { cmds.after(std.time.millis(600), .VpnAutosave { gen: s.vpn_edit_gen }) }
+        }
+        .VpnRegions(text) => {
+            s.vpn_regions = text
+            s.vpn_save_field = "regions"
+            s.vpn_edit_gen += 1
+            s.vpn_dirty = vpn_form_changed(s)
+            if s.vpn_save_status == "saved" { s.vpn_save_status = "" }
+            if s.vpn_dirty { cmds.after(std.time.millis(600), .VpnAutosave { gen: s.vpn_edit_gen }) }
+        }
+        .VpnUser(text) => {
+            s.vpn_user = text
+            s.vpn_save_field = "user"
+            s.vpn_edit_gen += 1
+            s.vpn_dirty = vpn_form_changed(s)
+            if s.vpn_save_status == "saved" { s.vpn_save_status = "" }
+            if s.vpn_dirty { cmds.after(std.time.millis(600), .VpnAutosave { gen: s.vpn_edit_gen }) }
+        }
+        .VpnPass(text) => {
+            let secret = vpn_secret_value(s, "pass")
+            s.vpn_pass = if text == "••••••••" || (!secret.is_empty() && text == secret) { "" } else { text }
+            s.vpn_save_field = "pass"
+            s.vpn_edit_gen += 1
+            s.vpn_dirty = vpn_form_changed(s)
+            if s.vpn_save_status == "saved" { s.vpn_save_status = "" }
+            if s.vpn_dirty { cmds.after(std.time.millis(600), .VpnAutosave { gen: s.vpn_edit_gen }) }
+        }
+        .VpnWgKey(text) => {
+            let secret = vpn_secret_value(s, "wg")
+            s.vpn_wg_key = if text == "••••••••" || (!secret.is_empty() && text == secret) { "" } else { text }
+            s.vpn_save_field = "wg-key"
+            s.vpn_edit_gen += 1
+            s.vpn_dirty = vpn_form_changed(s)
+            if s.vpn_save_status == "saved" { s.vpn_save_status = "" }
+            if s.vpn_dirty { cmds.after(std.time.millis(600), .VpnAutosave { gen: s.vpn_edit_gen }) }
+        }
+        .VpnWgAddr(text) => {
+            s.vpn_wg_addr = text
+            s.vpn_save_field = "wg-addr"
+            s.vpn_edit_gen += 1
+            s.vpn_dirty = vpn_form_changed(s)
+            if s.vpn_save_status == "saved" { s.vpn_save_status = "" }
+            if s.vpn_dirty { cmds.after(std.time.millis(600), .VpnAutosave { gen: s.vpn_edit_gen }) }
+        }
+        .VpnAutosave(gen) => {
+            if gen == s.vpn_edit_gen { vpn_begin_save(mut s) }
+        }
+        .VpnFlush => vpn_begin_save(mut s)
+        .VpnRestart => {
+            if s.vpn_restart_status != "restarting" {
+                s.vpn_restart_confirm = true
+                s.vpn_restart_status = ""
+                s.vpn_restart_error = ""
+            }
+        }
+        .VpnRestartCancel => s.vpn_restart_confirm = false
+        .VpnRestartConfirm => {
+            s.vpn_restart_confirm = false
+            s.vpn_restart_status = "restarting"
+            s.vpn_restart_error = ""
+            s.pending = "vpn-restart"
+        }
+        .RevealVpnSecret(which) => {
+            if which == "wg" { s.vpn_wg_reveal = true } else { s.vpn_pass_reveal = true }
+            s.pending = "vpn-secrets"
+        }
+        .HideVpnSecret(which) => {
+            if which == "wg" { s.vpn_wg_reveal = false } else { s.vpn_pass_reveal = false }
+        }
+        .CopyVpnSecret(which) => s.pending = "copyvpn:$which"
+        .AskServiceVpn { stack, service, via_vpn } => {
+            s.vpn_route_stack = stack
+            s.vpn_route_service = service
+            s.vpn_route_on = via_vpn
+            s.vpn_route_status = ""
+        }
+        .CancelServiceVpn => {
+            s.vpn_route_stack = ""
+            s.vpn_route_service = ""
+            s.vpn_route_status = ""
+        }
+        .ConfirmServiceVpn => {
+            let flag = if s.vpn_route_on { "1" } else { "0" }
+            s.pending = "stack-vpn:${s.vpn_route_stack}:${s.vpn_route_service}:$flag"
+            s.vpn_route_status = "Applying…"
+        }
+        .RevealCred(id) => {
+            if !s.cred_reveal.contains(id) { s.cred_reveal.push(id) }
+        }
+        .HideCred(id) => {
+            let next: Vec<str> = []
+            for item in s.cred_reveal {
+                if item != id { next.push(item.clone()) }
+            }
+            s.cred_reveal = next
+        }
+        .CopyCred(ix) => s.pending = "copycred:$ix"
+        .CopyFile(kind) => s.pending = "copyfile:$kind"
+    }
+    move cmds
+}

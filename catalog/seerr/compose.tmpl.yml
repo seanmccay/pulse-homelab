@@ -1,0 +1,21 @@
+services:
+  seerr:
+    image: fallenbagel/jellyseerr:3.5.2
+    container_name: seerr
+    restart: unless-stopped
+    ${NETWORK_BLOCK}
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+    volumes:
+      - ${DATA_ROOT}/seerr:/config
+    labels:
+      pulse.enable: "true"
+      pulse.name: "Seerr"
+      pulse.category: "media"
+      pulse.description: "Request manager for the media stack"
+      pulse.vpn: "false"
+      pulse.url: "https://${SUBDOMAIN}.${BASE_DOMAIN}"
+      caddy: ${SUBDOMAIN}.${BASE_DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 5055}}"

@@ -1,0 +1,29 @@
+namespace pulse
+
+pub fn secret_key(key: str) -> bool {
+    let k = lower_ascii(key.trim())
+    if k.ends_with("_pw") { return true }
+    if k.starts_with("wg_") || k.starts_with("openvpn_") { return true }
+    contains_ci(k, "pass") || contains_ci(k, "secret") || contains_ci(k, "token") || contains_ci(k, "key") || contains_ci(k, "auth") || contains_ci(k, "wg_") || contains_ci(k, "openvpn_")
+}
+
+pub fn redact_env(text: str) -> str {
+    let out: str = ""
+    for line in text.lines() {
+        if out.len() > 0 { out.push("\n") }
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") {
+            out.push(line)
+        } else {
+            let eq = trimmed.find("=") ?? trimmed.len()
+            if eq >= trimmed.len() {
+                out.push(line)
+            } else {
+                let key = trimmed[0..eq]
+                if secret_key(key) { out.push("$key=********") }
+                else { out.push(line) }
+            }
+        }
+    }
+    out
+}
