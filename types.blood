@@ -182,26 +182,26 @@ pub struct DiskStat {
 
 @derive(std.Json)
 pub struct StatsReply {
-    pub cpu_pct: u64
-    pub mem_used: u64
-    pub mem_total: u64
-    pub disks: Vec<DiskStat>
-    pub host: str
+    pub cpu_pct: u64 = 0
+    pub mem_used: u64 = 0
+    pub mem_total: u64 = 0
+    pub disks: Vec<DiskStat> = []
+    pub host: str = ""
 }
 
 @derive(std.Json)
 pub struct VpnReply {
-    pub gluetun_ok: bool
-    pub public_ip: str
-    pub location: str
-    pub provider: str
-    pub kill_switch: bool
-    pub dependents: Vec<str>
-    pub tailscale: str
-    pub caddy: str
-    pub pihole: str
-    pub npm: str
-    pub detail: str
+    pub gluetun_ok: bool = false
+    pub public_ip: str = ""
+    pub location: str = ""
+    pub provider: str = ""
+    pub kill_switch: bool = false
+    pub dependents: Vec<str> = []
+    pub tailscale: str = ""
+    pub caddy: str = ""
+    pub pihole: str = ""
+    pub npm: str = ""
+    pub detail: str = ""
 }
 
 @derive(std.Json)
@@ -540,6 +540,12 @@ pub struct Store {
     pub registry_pause_until_ns: u64
     pub update_busy: bool
     pub update_check_running: bool
+    pub digest_cache: Vec<(str, str)>
+    pub live_cache_at_ns: u64
+    pub stats_cache: StatsReply
+    pub stats_cache_ready: bool
+    pub vpn_cache: VpnReply
+    pub vpn_cache_ready: bool
 }
 
 pub struct RegistryToken {
@@ -547,6 +553,7 @@ pub struct RegistryToken {
     pub token: str
     pub expires_at_ns: u64
 }
+
 
 @derive(std.Json)
 pub struct UpdateTarget {

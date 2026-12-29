@@ -1,5 +1,68 @@
 namespace pulse
 
+priv fn cache_path(cfg: Config) -> str {
+    join2(cfg.apps_dir, "live-cache.json")
+}
+
+priv fn serve_http() -> u8 needs { std.sys.Host, http.Client, std.tasks.Tasks } {
+    let opened = Store.open()
+    let port = opened.cfg.port
+    let health_mode = opened.cfg.mode.clone()
+    let health_readonly = opened.cfg.readonly
+    std.sys.Stdio.eprintln("Pulse $health_mode readonly=$health_readonly on 0.0.0.0:$port")
+    let store = std.sync.Shared.new_mutex<Store>(move opened)
+    defer std.sync.Shared.release_mutex(move store)
+    std.sync.Shared.with_mutex(store, { mut s => load_live_cache(mut s) })
+    provide { App.Pulse(store, health_mode, health_readonly) } {
+        try {
+            http.serve_with(port, http.ServeOptions { addr: http.ANY_ADDR, tick_ms: .Some(1000) }, { _ =>
+                std.sync.Shared.with_mutex(store, { mut s => load_live_cache(mut s) })
+                .Continue
+            })?
+            0
+        } catch {
+            _ => {
+                std.sys.Stdio.eprintln("pulse failed to serve")
+                1
+            }
+        }
+    }
+}
+
+priv fn run_worker() -> u8 needs { std.sys.Host, http.Client, std.tasks.Tasks } {
+    let opened = Store.open()
+    let store = std.sync.Shared.new_mutex<Store>(move opened)
+    defer std.sync.Shared.release_mutex(move store)
+    while true {
+        refresh_live_state(store)
+        updates_tick_shared(store)
+        std.sync.Shared.with_mutex(store, { mut s =>
+            s.stats_cache = read_stats(s.cfg)
+            s.stats_cache_ready = true
+            s.vpn_cache = s.vpn()
+            s.vpn_cache_ready = true
+            save_live_cache(s)
+            save_runtime_cache(s)
+        })
+        std.time.sleep(std.time.millis(1000))
+    }
+    0
+}
+
+priv fn start_worker() needs { std.sys.Process } fails { std.sys.IoError } {
+    let exe = try {
+        let cmd = std.sys.command("sh")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "readlink -f /proc/$$PPID/exe")
+        let out = std.sys.Process.run_status(cmd)?
+        out.stdout.trim()
+    } catch { _ => "/proc/self/exe" }
+    let launch = std.sys.command("sh")
+    std.sys.arg(mut launch, "-c")
+    std.sys.arg(mut launch, "setsid -f $exe worker >/tmp/pulse-worker.log 2>&1")
+    let _ = std.sys.Process.run_status(launch)?
+}
+
 pub fn main() -> u8 {
     provide {
         std.sys.Host
@@ -7,47 +70,21 @@ pub fn main() -> u8 {
         http.DnsLookup
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
     } {
-      provide { std.sys.Env.Snapshot } {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "helper-update" {
             return updates_helper_main(args)
         }
-        let opened = Store.open()
-        let port = opened.cfg.port
-        let health_mode = opened.cfg.mode.clone()
-        let health_readonly = opened.cfg.readonly
-        std.sys.Stdio.eprintln("Pulse $health_mode readonly=$health_readonly on 0.0.0.0:$port")
-        let store = std.sync.Shared.new_mutex<Store>(move opened)
-        defer std.sync.Shared.release_mutex(move store)
-        let stop = std.sync.Shared.new_mutex<bool>(false)
-        defer std.sync.Shared.release_mutex(move stop)
-        provide { App.Pulse(store, health_mode, health_readonly) } {
-            scope {
-                let updater = fork {
-                    let worker = store.share()
-                    let halt = stop.share()
-                    while !std.sync.Shared.with_mutex(halt, { s => s }) {
-                        updates_tick_shared(worker)
-                        std.time.sleep(std.time.millis(1000))
-                    }
-                    std.sync.Shared.release_mutex(move worker)
-                    std.sync.Shared.release_mutex(move halt)
-                }
-                let served = try {
-                    http.serve_with(port, http.ServeOptions { addr: http.ANY_ADDR, tick_ms: .Some(15000) }, { _ =>
-                        .Continue
-                    })?
-                    true
-                } catch { _ => false }
-                std.sync.Shared.with_mutex(stop, { mut s => s = true })
-                let _ = std.tasks.Task.join_ok(move updater)
-                if !served {
-                    std.sys.Stdio.eprintln("pulse failed to serve")
-                    return 1
-                }
-            }
-            0
+        if args.len() > 0 && args[0] == "worker" {
+            return run_worker()
         }
-      }
+        try {
+            start_worker()?
+        } catch {
+            _ => {
+                std.sys.Stdio.eprintln("pulse failed to start worker")
+                return 1
+            }
+        }
+        serve_http()
     }
 }

@@ -12,12 +12,19 @@ pub fn Store.open() -> Store needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
         service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0,
         updates: loaded.targets, update_history: loaded.history, update_last_check: loaded.last_check, update_last_tick_ns: 0,
         registry_tokens: [], registry_pause_until_ns: 0,
-        update_busy: false, update_check_running: false
+        update_busy: false, update_check_running: false,
+        digest_cache: [], live_cache_at_ns: 0,
+        stats_cache: StatsReply {}, stats_cache_ready: false,
+        vpn_cache: VpnReply {}, vpn_cache_ready: false
     }
 }
 
 priv fn store_containers(store: Store) -> Vec<LiveContainer> needs { std.sys.Unix, std.sys.Net } {
-    if store.cfg.mode == "fixture" { store.live.clone() } else { docker_list(store.cfg.docker_sock) }
+    if store.cfg.mode == "fixture" || store.cfg.mode == "live" { store.live.clone() } else { docker_list(store.cfg.docker_sock) }
+}
+
+pub fn refresh_live_cache(sock: str) -> Vec<LiveContainer> needs { std.sys.Unix, std.sys.Net } {
+    docker_list(sock)
 }
 
 priv fn row_from_live(c: LiveContainer, containers: Vec<LiveContainer>) -> ContainerRow {

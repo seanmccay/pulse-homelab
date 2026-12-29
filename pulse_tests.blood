@@ -239,7 +239,7 @@ test "catalog batch install reports per-module results" {
         ntfy_topic: ""
         health_timeout_s: 60
     }
-    let store = Store { cfg, mock: mock_seed(), live: [], events: [], seq: 0, vpn_env: "", hosted: [], service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0, updates: [], update_history: [], update_last_check: "", update_last_tick_ns: 0, registry_tokens: [], registry_pause_until_ns: 0, update_busy: false, update_check_running: false }
+    let store = Store { cfg, mock: mock_seed(), live: [], events: [], seq: 0, vpn_env: "", hosted: [], service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0, updates: [], update_history: [], update_last_check: "", update_last_tick_ns: 0, registry_tokens: [], registry_pause_until_ns: 0, update_busy: false, update_check_running: false, digest_cache: [], live_cache_at_ns: 0, stats_cache: StatsReply {}, stats_cache_ready: false, vpn_cache: VpnReply {}, vpn_cache_ready: false }
     let reply = store.install_batch(InstallBatchWrite { ids: ["plex", "navidrome", "jellyfin"], vpn: false })
     assert reply.installed.contains("plex")
     assert reply.installed.contains("navidrome")

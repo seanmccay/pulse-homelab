@@ -251,8 +251,12 @@ layer App.Pulse(store: std.sync.Shared<std.sync.Mutex<Store>>, health_mode: str,
             9 => std.sync.Shared.with_mutex(store, { s =>
                 json_ok(s.logs(req.param(0) ?? ""))
             })
-            10 => std.sync.Shared.with_mutex(store, { s => json_ok(read_stats(s.cfg)) })
-            11 => std.sync.Shared.with_mutex(store, { s => json_ok(s.vpn()) })
+            10 => std.sync.Shared.with_mutex(store, { s =>
+                if s.cfg.mode == "live" { json_ok(s.stats_cache.clone()) } else { json_ok(read_stats(s.cfg)) }
+            })
+            11 => std.sync.Shared.with_mutex(store, { s =>
+                if s.cfg.mode == "live" { json_ok(s.vpn_cache.clone()) } else { json_ok(s.vpn()) }
+            })
             12 => std.sync.Shared.with_mutex(store, { s =>
                 http.Response.ok(s.events_text()).with_content_type("text/event-stream")
             })
