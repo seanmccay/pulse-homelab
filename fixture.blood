@@ -90,6 +90,10 @@ pub fn fixture_containers() -> Vec<LiveContainer> {
         fixture_grouped("sbx-immich-redis", "immich-redis", "redis:7@sha256:4040404040404040404040404040404040404040404040404040404040404040", "running", "Up 6 hours", "16379/tcp"),
         fixture_grouped("sbx-npm", "npm", "jc21/nginx-proxy-manager:2.13.5@sha256:4444444444444444444444444444444444444444444444444444444444444444", "exited", "Exited (1) 4 minutes ago", "18081:81/tcp"),
     ]
+    let garden = fixture_discovered("pulse-app-shelbys-garden", "app", "pulse-app-shelbys-garden:r-002@sha256:1212121212121212121212121212121212121212121212121212121212121212", "shelbys-garden", false, "running", "Up 2 hours", "8501:8080/tcp")
+    garden.labels.push(("pulse.app", "true"))
+    garden.labels.push(("pulse.app.slug", "shelbys-garden"))
+    rows.push(garden)
     apply_fixture_vpn_routes(mut rows)
     rows
 }

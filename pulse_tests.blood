@@ -378,8 +378,10 @@ test "existing containers prefer docker lifecycle over compose recreate" {
 
 test "fixture inventory covers live container names and alerts" {
     let rows = fixture_containers()
-    assert rows.len() == 40
+    assert rows.len() == 41
     assert fixture_find(rows, "sb-jellyfin") is .Some(_)
+    let .Some(garden_i) = fixture_find(rows, "pulse-app-shelbys-garden") else { assert false }
+    assert skip_stack_container(rows[garden_i].clone())
     assert fixture_find(rows, "pulse-test") is .Some(_)
     assert fixture_find(rows, "media") is .Some(_)
     let spark_n: u64 = 0
@@ -941,6 +943,38 @@ test "repo digest is read from fixture inspect json" {
     let hub = parse_image_ref("jellyfin/jellyfin:12.4")
     assert hub.registry == "docker.io"
     assert hub.repository == "jellyfin/jellyfin"
+    let official = parse_image_ref("redis:7-alpine")
+    assert official.registry == "docker.io"
+    assert official.repository == "library/redis"
+    assert official.tag == "7-alpine"
+    let user = parse_image_ref("linuxserver/qbittorrent:5.3.1")
+    assert user.registry == "docker.io"
+    assert user.repository == "linuxserver/qbittorrent"
+    let lscr = parse_image_ref("lscr.io/linuxserver/qbittorrent:5.3.1")
+    assert lscr.registry == "lscr.io"
+    assert lscr.repository == "linuxserver/qbittorrent"
+}
+
+test "registry challenge fixtures cover docker hub ghcr and lscr" {
+    let official = parse_www_authenticate("Bearer realm=\"https://auth.docker.io/token\",service=\"registry.docker.io\",scope=\"repository:library/redis:pull\"")
+    assert registry_token_url(official.0, official.1, official.2) == "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/redis:pull"
+    let user = parse_www_authenticate("Bearer realm=\"https://auth.docker.io/token\",service=\"registry.docker.io\",scope=\"repository:linuxserver/qbittorrent:pull\"")
+    assert registry_token_url(user.0, user.1, user.2).contains("repository:linuxserver/qbittorrent:pull")
+    let ghcr = parse_www_authenticate("Bearer realm=\"https://ghcr.io/token\",service=\"ghcr.io\",scope=\"repository:seanmccay/pulse-homelab:pull\"")
+    assert registry_token_url(ghcr.0, ghcr.1, ghcr.2) == "https://ghcr.io/token?service=ghcr.io&scope=repository:seanmccay/pulse-homelab:pull"
+    let lscr = parse_www_authenticate("Bearer realm=\"https://ghcr.io/token\",service=\"ghcr.io\",scope=\"repository:linuxserver/qbittorrent:pull\"")
+    assert lscr.0 == "https://ghcr.io/token"
+    assert registry_token_url(lscr.0, lscr.1, lscr.2) == "https://ghcr.io/token?service=ghcr.io&scope=repository:linuxserver/qbittorrent:pull"
+    assert local_only_image("pulse-app-shelbys-garden:r-002")
+    assert !local_only_image("redis:7-alpine")
+    assert !local_only_image("ghcr.io/seanmccay/garden-tracker:main")
+}
+
+test "hosted app image ref uses configured ci image" {
+    let app = HostedApp { slug: "shelbys-garden", name: "Garden", mode: "ci", image: "ghcr.io/seanmccay/garden-tracker:main" }
+    assert hosted_app_image_ref(app) == "ghcr.io/seanmccay/garden-tracker:main"
+    let bare = HostedApp { slug: "shelbys-garden", name: "Garden", mode: "local", image: "" }
+    assert hosted_app_image_ref(bare).is_empty()
 }
 
 test "registry auth helpers parse bearer challenge and token json" {

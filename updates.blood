@@ -98,7 +98,7 @@ pub fn parse_image_ref(raw: str) -> ImageRef {
     let cleaned = image_ref_without_digest(raw)
     let slash = cleaned.find("/") ?? cleaned.len()
     let first = if slash < cleaned.len() { cleaned[0..slash].clone() } else { cleaned.clone() }
-    let has_registry = first.contains(".") || first.contains(":") || first == "localhost"
+    let has_registry = slash < cleaned.len() && (first.contains(".") || first.contains(":") || first == "localhost")
     let registry = if has_registry { first.clone() } else { "docker.io" }
     let rest = if has_registry && slash < cleaned.len() { cleaned[(slash + 1)..cleaned.len()].clone() } else { cleaned.clone() }
     let colon = rest.find(":") ?? rest.len()
@@ -106,6 +106,36 @@ pub fn parse_image_ref(raw: str) -> ImageRef {
     let tag = if colon < rest.len() { rest[(colon + 1)..rest.len()].clone() } else { "latest" }
     let repository = if registry == "docker.io" && !name.contains("/") { "library/$name" } else { name.clone() }
     ImageRef { registry, repository, tag }
+}
+
+pub fn local_only_image(image: str) -> bool {
+    let r = image_ref_without_digest(image.trim())
+    if r.is_empty() { return true }
+    if r.starts_with("pulse-app-") { return true }
+    if r.ends_with(":local") || r == "pulse:local" { return true }
+    false
+}
+
+pub fn registry_token_url(realm: str, service: str, scope: str) -> str {
+    if realm.trim().is_empty() { return "" }
+    let sep = if realm.contains("?") { "&" } else { "?" }
+    let with_service = if service.trim().is_empty() { realm.clone() } else { "$realm${sep}service=$service" }
+    if scope.trim().is_empty() { return with_service }
+    let sep2 = if with_service.contains("?") { "&" } else { "?" }
+    "$with_service${sep2}scope=$scope"
+}
+
+pub fn hosted_app_image_ref(app: HostedApp) -> str {
+    let image = app.image.trim()
+    if !image.is_empty() { return image_ref_without_digest(image) }
+    ""
+}
+
+pub fn skip_stack_container(c: LiveContainer) -> bool {
+    if c.name.starts_with("pulse-app-") { return true }
+    if hosted_is_pulse_app(c.labels) { return true }
+    if !label_get(c.labels, "pulse.app.slug").is_empty() { return true }
+    false
 }
 
 pub fn parse_www_authenticate(header: str) -> (str, str, str) {
@@ -175,12 +205,16 @@ priv fn update_timeout() -> http.ClientTimeout {
     http.ClientTimeout { total_ms: 8000, connect_ms: 2500, headers_ms: 4000, idle_ms: 4000 }
 }
 
+priv fn redirect_config() -> http.RedirectConfig {
+    http.RedirectConfig { max_redirects: 5, strip_sensitive_cross_origin: true, allow_https_downgrade: false }
+}
+
 priv fn update_http(method: str, url: str, token: str, accept: str) -> Result<(u16, str, str, str), str> needs { http.Client } {
     try {
         let req0 = if method == "HEAD" { http.ClientRequest.get(url) } else { http.ClientRequest.get(url) }
         let req1 = if accept.is_empty() { req0 } else { req0.with_header("Accept", accept)? }
         let req2 = if token.is_empty() { req1 } else { req1.with_header("Authorization", "Bearer $token")? }
-        let resp = http.Client.execute(req2.with_timeout(update_timeout()))?
+        let resp = http.execute_with_redirects(req2.with_timeout(update_timeout()), redirect_config())?
         let digest = resp.header("docker-content-digest") ?? (resp.header("Docker-Content-Digest") ?? "")
         let auth = resp.header("www-authenticate") ?? (resp.header("Www-Authenticate") ?? "")
         let text = resp.text() ?? ""
@@ -192,49 +226,51 @@ priv fn ghcr_token() -> str needs { std.sys.Env } {
     (std.sys.Env.var("PULSE_GHCR_TOKEN") ?? "").trim()
 }
 
-priv fn registry_bearer(parsed: ImageRef) -> str needs { http.Client, std.sys.Env } {
-    let scope = "repository:${parsed.repository}:pull"
-    let url = if parsed.registry == "ghcr.io" {
-        "https://ghcr.io/token?service=ghcr.io&scope=$scope"
-    } else if parsed.registry == "docker.io" {
-        "https://auth.docker.io/token?service=registry.docker.io&scope=$scope"
-    } else {
-        "https://${parsed.registry}/token?service=${parsed.registry}&scope=$scope"
-    }
-    let secret = ghcr_token()
+priv fn registry_bearer_from_challenge(challenge: str, parsed: ImageRef) -> str needs { http.Client, std.sys.Env } {
+    let parsed_auth = parse_www_authenticate(challenge)
+    let realm = parsed_auth.0
+    let service = if parsed_auth.1.is_empty() { parsed.registry.clone() } else { parsed_auth.1.clone() }
+    let scope = if parsed_auth.2.is_empty() { "repository:${parsed.repository}:pull" } else { parsed_auth.2.clone() }
+    let url = registry_token_url(realm, service, scope)
+    if url.is_empty() { return "" }
+    let secret = if realm.contains("ghcr.io") || parsed.registry == "ghcr.io" || parsed.registry == "lscr.io" { ghcr_token() } else { "" }
     match update_http("GET", url, secret, "") {
         .Ok(row) => parse_token_json(row.1)
         .Err(_) => ""
     }
 }
 
+priv fn manifest_digest_from_row(row: (u16, str, str, str)) -> str {
+    if row.0 == 200 && !row.2.is_empty() { normalize_digest(row.2) } else { "" }
+}
+
 pub fn registry_manifest_digest(image_ref: str) -> Result<str, str> needs { http.Client, std.sys.Env } {
+    if local_only_image(image_ref) { return .Err("local-only image") }
     let parsed = parse_image_ref(image_ref)
     if parsed.repository.is_empty() || parsed.tag.is_empty() { return .Err("invalid image ref") }
     let host = if parsed.registry == "docker.io" { "registry-1.docker.io" } else { parsed.registry.clone() }
     let url = "https://$host/v2/${parsed.repository}/manifests/${parsed.tag}"
     let accept = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
-    let secret = ghcr_token()
-    match update_http("GET", url, secret, accept) {
-        .Ok(row) => {
-            if row.0 == 200 && !row.2.is_empty() { return .Ok(normalize_digest(row.2)) }
-            if row.0 == 401 || row.0 == 403 {
-                let bearer = registry_bearer(parsed)
-                if bearer.is_empty() { return .Err("registry authentication failed") }
+    let first = match update_http("GET", url, "", accept) {
+        .Ok(row) => row
+        .Err(e) => return .Err(e)
+    }
+    let direct = manifest_digest_from_row(first)
+    if !direct.is_empty() { return .Ok(direct) }
+    if first.0 == 401 || first.0 == 403 {
+        let bearer = registry_bearer_from_challenge(first.3, parsed)
+        if bearer.is_empty() { return .Err("registry authentication failed") }
                 match update_http("GET", url, bearer, accept) {
                     .Ok(next) => {
-                        if next.0 == 200 && !next.2.is_empty() { .Ok(normalize_digest(next.2)) }
-                        else { .Err("registry digest missing") }
+                        let digest = manifest_digest_from_row(next)
+                        if !digest.is_empty() { .Ok(digest) } else { .Err("registry digest missing") }
                     }
                     .Err(e) => .Err(e)
                 }
-            } else if row.0 == 200 {
-                .Err("registry digest missing")
-            } else {
-                .Err("registry returned ${row.0}")
-            }
-        }
-        .Err(e) => .Err(e)
+    } else if first.0 == 200 {
+        .Err("registry digest missing")
+    } else {
+        .Err("registry returned ${first.0}")
     }
 }
 
@@ -376,7 +412,9 @@ priv fn upsert_target(mut targets: Vec<UpdateTarget>, move row: UpdateTarget) {
     if found is .Some(i) {
         let keep = targets[i].clone()
         row.auto_update = keep.auto_update
-        if !keep.image_ref.is_empty() { row.image_ref = keep.image_ref.clone() }
+        if !keep.image_ref.is_empty() && keep.image_ref != keep.id && !local_only_image(keep.image_ref) {
+            row.image_ref = keep.image_ref.clone()
+        }
         if row.current_digest.is_empty() { row.current_digest = keep.current_digest.clone() }
         if row.remote_digest.is_empty() { row.remote_digest = keep.remote_digest.clone() }
         if row.status == "idle" && !keep.status.is_empty() { row.status = keep.status.clone() }
@@ -386,8 +424,24 @@ priv fn upsert_target(mut targets: Vec<UpdateTarget>, move row: UpdateTarget) {
     targets.push(move row)
 }
 
+priv fn prune_update_targets(store: Store, targets: Vec<UpdateTarget>) -> Vec<UpdateTarget> {
+    let out: Vec<UpdateTarget> = []
+    for row in targets {
+        if row.id.starts_with("pulse-app-") { continue }
+        if row.kind == "stack" {
+            let hosted = false
+            for app in store.hosted {
+                if row.id == "pulse-app-${app.slug}" || row.name == app.slug { hosted = true }
+            }
+            if hosted { continue }
+        }
+        out.push(row.clone())
+    }
+    out
+}
+
 priv fn discover_targets(store: Store) -> Vec<UpdateTarget> needs { std.sys.Unix, std.sys.Net, std.sys.Process } {
-    let out: Vec<UpdateTarget> = store.updates.clone()
+    let out: Vec<UpdateTarget> = prune_update_targets(store, store.updates.clone())
     if store.cfg.mode == "mock" {
         for s in store.mock {
             let image = if s.containers.is_empty() { "" } else { s.containers[0].image.clone() }
@@ -401,6 +455,7 @@ priv fn discover_targets(store: Store) -> Vec<UpdateTarget> needs { std.sys.Unix
     } else {
         let containers = if store.cfg.mode == "fixture" { store.live.clone() } else { docker_list(store.cfg.docker_sock) }
         for c in containers {
+            if skip_stack_container(c) { continue }
             let project = label_get(c.labels, "com.docker.compose.project")
             let service = if c.service.is_empty() { c.name.clone() } else { c.service.clone() }
             let self_target = c.name == "pulse" || c.service == "pulse"
@@ -421,10 +476,9 @@ priv fn discover_targets(store: Store) -> Vec<UpdateTarget> needs { std.sys.Unix
         }
     }
     for app in store.hosted {
-        let image = if app.image.trim().is_empty() { app.slug.clone() } else { app.image.clone() }
         upsert_target(mut out, UpdateTarget {
             id: app.slug.clone(), kind: "app", name: app.name.clone(), auto_update: false,
-            image_ref: image_ref_without_digest(image), current_digest: "", remote_digest: "",
+            image_ref: hosted_app_image_ref(app), current_digest: "", remote_digest: "",
             status: "idle", deferred: false, self_target: false, service: "app", project: app.slug.clone()
         })
     }
@@ -440,6 +494,7 @@ priv fn refresh_current_digest(store: Store, move row: UpdateTarget) -> UpdateTa
 }
 
 priv fn resolve_remote(store: Store, image_ref: str) -> Result<str, str> needs { http.Client, std.sys.Env } {
+    if image_ref.trim().is_empty() || local_only_image(image_ref) { return .Err("local-only image") }
     if store.cfg.mode == "mock" || store.cfg.mode == "fixture" { return .Ok(fixture_remote_digest(image_ref)) }
     registry_manifest_digest(image_ref)
 }
@@ -520,6 +575,47 @@ priv fn launch_self_helper(store: Store, row: UpdateTarget, prev_digest: str) ->
     } catch { _ => .Err("failed to launch self-update helper") }
 }
 
+priv fn hosted_current_release(store: Store, slug: str) -> str {
+    let .Some(i) = hosted_find(store.hosted, slug) else { return "" }
+    store.hosted[i].current_release.clone()
+}
+
+priv fn apply_app_update(mut store: Store, i: u64, row: UpdateTarget, remote: str) -> UpdateActionReply needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let prev = hosted_current_release(store, row.id)
+    match store.hosted_deploy(row.id, HostedDeployWrite { image: row.image_ref.clone(), ref: row.image_ref.clone(), commit: "", source_path: "" }) {
+        .Ok(_) => {
+            store.updates[i].current_digest = remote.clone()
+            store.updates[i].remote_digest = remote.clone()
+            store.updates[i].status = "updated"
+            store.updates[i].deferred = false
+            history_push(mut store, UpdateHistory {
+                at: updates_now(), id: row.id.clone(), name: row.name.clone(), image_ref: row.image_ref.clone(),
+                old_digest: row.current_digest.clone(), new_digest: remote.clone(), result: "updated", detail: "hosted release"
+            })
+            updates_persist(store)
+            ntfy_send(store.cfg, "Updated ${row.name} to sha-${digest_short(remote)}")
+            note(mut store, "update", "updated ${row.name}")
+            UpdateActionReply { ok: true, id: row.id.clone(), result: "updated", detail: "hosted release", simulated: store.cfg.mode != "live" }
+        }
+        .Err(e) => {
+            if !prev.is_empty() {
+                match store.hosted_rollback(row.id, prev) {
+                    .Ok(_) => ()
+                    .Err(_) => ()
+                }
+            }
+            store.updates[i].status = "rolled_back"
+            history_push(mut store, UpdateHistory {
+                at: updates_now(), id: row.id.clone(), name: row.name.clone(), image_ref: row.image_ref.clone(),
+                old_digest: row.current_digest.clone(), new_digest: remote.clone(), result: "rolled_back", detail: e.clone()
+            })
+            updates_persist(store)
+            ntfy_send(store.cfg, "Update failed, rolled back")
+            UpdateActionReply { ok: false, id: row.id.clone(), result: "rolled_back", detail: e, simulated: store.cfg.mode != "live" }
+        }
+    }
+}
+
 priv fn apply_update(mut store: Store, i: u64, manual: bool) -> UpdateActionReply needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
     let row = store.updates[i].clone()
     let simulated = store.cfg.mode != "live"
@@ -576,6 +672,9 @@ priv fn apply_update(mut store: Store, i: u64, manual: bool) -> UpdateActionRepl
         updates_persist(store)
         ntfy_send(store.cfg, "Updated ${row.name} to sha-${digest_short(remote)}")
         return UpdateActionReply { ok: true, id: row.id.clone(), result: "updated", detail: "simulated", simulated: true }
+    }
+    if row.kind == "app" {
+        return apply_app_update(mut store, i, row, remote)
     }
     if row.self_target {
         match launch_self_helper(store, row, row.current_digest) {
@@ -659,17 +758,23 @@ pub fn Store.updates_check(mut store: Store) -> Result<UpdatesReply, str> needs 
     let i: u64 = 0
     while i < store.updates.len() {
         let row = refresh_current_digest(store, store.updates[i].clone())
-        match resolve_remote(store, row.image_ref) {
-            .Ok(remote) => {
-                row.remote_digest = remote.clone()
-                row.status = if digest_changed(row.current_digest, remote) { "available" } else { "current" }
-                row.deferred = false
-                store.updates[i] = row
-            }
-            .Err(e) => {
-                row.status = "error"
-                store.updates[i] = row
-                note(mut store, "update", e)
+        if row.image_ref.trim().is_empty() || local_only_image(row.image_ref) {
+            row.status = "skipped"
+            row.remote_digest = ""
+            store.updates[i] = row
+        } else {
+            match resolve_remote(store, row.image_ref) {
+                .Ok(remote) => {
+                    row.remote_digest = remote.clone()
+                    row.status = if digest_changed(row.current_digest, remote) { "available" } else { "current" }
+                    row.deferred = false
+                    store.updates[i] = row
+                }
+                .Err(e) => {
+                    row.status = "error"
+                    store.updates[i] = row
+                    note(mut store, "update", e)
+                }
             }
         }
         i += 1

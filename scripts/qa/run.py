@@ -3026,6 +3026,16 @@ def exercise_updates(browser: "Browser", port: int, label: str) -> None:
     jelly = next((row for row in targets if "jellyfin" in str(row.get("id", "")).lower() or row.get("name") == "Jellyfin"), None)
     if not jelly:
         raise AssertionError(f"{label} updates missing Jellyfin target: {targets}")
+    if any(str(row.get("id", "")).startswith("pulse-app-") for row in targets):
+        raise AssertionError(f"{label} updates still lists a pulse-app stack target: {targets}")
+    garden = next((row for row in targets if row.get("id") == "shelbys-garden"), None)
+    if garden and str(garden.get("image_ref") or "") in {"", "shelbys-garden"} and garden.get("kind") == "app":
+        # local fixture Garden has no registry image; CI apps must keep the configured ref
+        if garden.get("image_ref") == "shelbys-garden":
+            raise AssertionError(f"{label} Garden image_ref fell back to the slug: {garden}")
+    status = next((row for row in targets if row.get("id") == "homelab-status"), None)
+    if status and "homelab-status" not in str(status.get("image_ref") or ""):
+        raise AssertionError(f"{label} CI app image_ref is not the configured image: {status}")
     if not jelly.get("current_digest"):
         raise AssertionError(f"{label} Jellyfin update row missing current digest: {jelly}")
     browser.click_name("Updates")
