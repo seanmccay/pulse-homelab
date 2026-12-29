@@ -318,7 +318,8 @@ pub fn registry_manifest_digest(mut store: Store, image_ref: str) -> Result<str,
     let parsed = parse_image_ref(image_ref)
     if parsed.repository.is_empty() || parsed.tag.is_empty() { return .Err("invalid image ref") }
     let host = if parsed.registry == "docker.io" { "registry-1.docker.io" } else { parsed.registry.clone() }
-    let url = "https://$host/v2/${parsed.repository}/manifests/${parsed.tag}"
+    let base = (std.sys.Env.var("PULSE_REGISTRY_BASE") ?? "").trim()
+    let url = if base.is_empty() { "https://$host/v2/${parsed.repository}/manifests/${parsed.tag}" } else { "$base/v2/${parsed.repository}/manifests/${parsed.tag}" }
     let accept = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
     let first = match manifest_request("HEAD", url, "", accept) {
         .Ok(row) => row
@@ -545,7 +546,7 @@ priv fn discover_targets(store: Store) -> Vec<UpdateTarget> needs { std.sys.Unix
             })
         }
     } else {
-        let containers = if store.cfg.mode == "fixture" { store.live.clone() } else { docker_list(store.cfg.docker_sock) }
+        let containers = store.live.clone()
         for c in containers {
             if skip_stack_container(c) { continue }
             let project = label_get(c.labels, "com.docker.compose.project")
@@ -557,7 +558,7 @@ priv fn discover_targets(store: Store) -> Vec<UpdateTarget> needs { std.sys.Unix
                 name: if self_target { "Pulse" } else { display_app_name(label_name(c.labels, ""), c.name, c.service, c.image) }
                 auto_update: false
                 image_ref: image_ref_without_digest(c.image)
-                current_digest: if store.cfg.mode == "live" { running_repo_digest(c.name, c.image) } else { normalize_digest(c.digest) }
+                current_digest: if store.cfg.mode == "live" { cached_repo_digest(store, c.name) } else { normalize_digest(c.digest) }
                 remote_digest: ""
                 status: "idle"
                 deferred: false
@@ -577,11 +578,21 @@ priv fn discover_targets(store: Store) -> Vec<UpdateTarget> needs { std.sys.Unix
     out
 }
 
+priv fn cached_repo_digest(store: Store, name: str) -> str {
+    for row in store.digest_cache {
+        if row.0 == name { return row.1.clone() }
+    }
+    ""
+}
+
 priv fn refresh_current_digest(store: Store, move row: UpdateTarget) -> UpdateTarget needs { std.sys.Unix, std.sys.Net, std.sys.Process } {
     if store.cfg.mode != "live" { return row }
     let name = if row.self_target { "pulse" } else if row.kind == "app" { "pulse-app-${row.id}" } else { row.id.clone() }
-    let digest = running_repo_digest(name, row.image_ref)
-    if !digest.is_empty() { row.current_digest = digest }
+    let cached = cached_repo_digest(store, name)
+    if !cached.is_empty() {
+        row.current_digest = cached
+        return row
+    }
     row
 }
 
@@ -779,6 +790,8 @@ priv fn launch_self_helper(store: Store, row: UpdateTarget, prev_digest: str) ->
         std.sys.arg(mut cmd, "--rm")
         std.sys.arg(mut cmd, "--name")
         std.sys.arg(mut cmd, "pulse-self-update-helper")
+        std.sys.arg(mut cmd, "--network")
+        std.sys.arg(mut cmd, "pulse")
         std.sys.arg(mut cmd, "-v")
         std.sys.arg(mut cmd, "/var/run/docker.sock:/var/run/docker.sock")
         std.sys.arg(mut cmd, "-v")
@@ -1115,7 +1128,114 @@ pub fn updates_apply_shared(store: std.sync.Shared<std.sync.Mutex<Store>>, id: s
     }
 }
 
+priv fn cache_escape(value: str) -> str {
+    value.replace("\\", "\\\\").replace("\t", " ").replace("\n", " ")
+}
+
+pub fn save_live_cache(store: Store) needs { std.sys.Fs } {
+    let text: str = ""
+    for c in store.live {
+        text.push("C\t${cache_escape(c.id)}\t${cache_escape(c.name)}\t${cache_escape(c.state)}\t${cache_escape(c.status)}\t${cache_escape(c.image)}\t${cache_escape(c.stack)}\t${cache_escape(c.service)}\t${cache_escape(c.ports)}\t${cache_escape(c.digest)}\t${cache_escape(c.networks)}\t${cache_escape(c.network_mode)}\n")
+        for label in c.labels {
+            text.push("L\t${cache_escape(c.name)}\t${cache_escape(label.0)}\t${cache_escape(label.1)}\n")
+        }
+    }
+    for row in store.digest_cache {
+        text.push("D\t${cache_escape(row.0)}\t${cache_escape(row.1)}\n")
+    }
+    let path = join2(store.cfg.apps_dir, "live-cache.txt")
+    try {
+        ensure_dir(store.cfg.apps_dir)?
+        atomic_write_text(path, text)?
+    } catch { _ => () }
+}
+
+pub fn save_runtime_cache(store: Store) needs { std.sys.Fs } {
+    try {
+        ensure_dir(store.cfg.apps_dir)?
+        atomic_write_text(join2(store.cfg.apps_dir, "stats-cache.json"), std.json.encode(store.stats_cache))?
+        atomic_write_text(join2(store.cfg.apps_dir, "vpn-cache.json"), std.json.encode(store.vpn_cache))?
+    } catch { _ => () }
+}
+
+priv fn load_runtime_cache(mut store: Store) needs { std.sys.Fs } {
+    let stats_path = join2(store.cfg.apps_dir, "stats-cache.json")
+    if file_exists(stats_path) {
+        try {
+            store.stats_cache = std.json.decode<StatsReply>(std.sys.Fs.read_text(stats_path)?)?
+            store.stats_cache_ready = true
+        } catch { _ => () }
+    }
+    let vpn_path = join2(store.cfg.apps_dir, "vpn-cache.json")
+    if file_exists(vpn_path) {
+        try {
+            store.vpn_cache = std.json.decode<VpnReply>(std.sys.Fs.read_text(vpn_path)?)?
+            store.vpn_cache_ready = true
+        } catch { _ => () }
+    }
+}
+
+pub fn load_live_cache(mut store: Store) needs { std.sys.Fs } {
+    if store.cfg.mode != "live" { return }
+    let path = join2(store.cfg.apps_dir, "live-cache.txt")
+    if file_exists(path) {
+        let containers: Vec<LiveContainer> = []
+        let digests: Vec<(str, str)> = []
+        for line in read_text_opt(path).lines() {
+            let parts = line.split("\t")
+            if parts.len() >= 12 && parts[0] == "C" {
+                containers.push(LiveContainer {
+                    id: parts[1].clone(), name: parts[2].clone(), state: parts[3].clone(), status: parts[4].clone(),
+                    image: parts[5].clone(), stack: parts[6].clone(), service: parts[7].clone(), ports: parts[8].clone(),
+                    labels: [], digest: parts[9].clone(), networks: parts[10].clone(), network_mode: parts[11].clone()
+                })
+            } else if parts.len() >= 4 && parts[0] == "L" {
+                let i: u64 = 0
+                let found = false
+                while i < containers.len() {
+                    if containers[i].name == parts[1] {
+                        containers[i].labels.push((parts[2].clone(), parts[3].clone()))
+                        found = true
+                    }
+                    i += 1
+                }
+                let _ = found
+            } else if parts.len() >= 3 && parts[0] == "D" {
+                digests.push((parts[1].clone(), parts[2].clone()))
+            }
+        }
+        store.live = containers
+        store.digest_cache = digests
+    }
+    load_runtime_cache(mut store)
+    let loaded = updates_load(store.cfg)
+    if !loaded.targets.is_empty() {
+        store.updates = loaded.targets.clone()
+        store.update_history = loaded.history.clone()
+        store.update_last_check = loaded.last_check.clone()
+    }
+}
+
+pub fn refresh_live_state(store: std.sync.Shared<std.sync.Mutex<Store>>) needs { std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+    let snap = std.sync.Shared.with_mutex(store, { s => (s.cfg.mode.clone(), s.cfg.docker_sock.clone(), s.live_cache_at_ns) })
+    if snap.0 != "live" { return }
+    let now = std.sys.Clock.now()
+    if snap.2 != 0 && now >= snap.2 && (now - snap.2) < 2000000000 { return }
+    let containers = refresh_live_cache(snap.1)
+    let digests: Vec<(str, str)> = []
+    for c in containers {
+        let digest = running_repo_digest(c.name, c.image)
+        digests.push((c.name.clone(), digest))
+    }
+    std.sync.Shared.with_mutex(store, { mut s =>
+        s.live = containers
+        s.digest_cache = digests
+        s.live_cache_at_ns = std.sys.Clock.now()
+    })
+}
+
 pub fn updates_tick_shared(store: std.sync.Shared<std.sync.Mutex<Store>>) needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+    refresh_live_state(store)
     let due = std.sync.Shared.with_mutex(store, { mut s =>
         if s.cfg.readonly || s.update_busy { return false }
         let now = std.sys.Clock.now()
@@ -1183,14 +1303,23 @@ pub fn updates_helper_main(args: Vec<str>) -> u8 needs { std.sys.Host, http.Clie
     1
 }
 
-priv fn pulse_container_ip() -> str needs { std.sys.Process } {
-    docker_text(["inspect", "-f", "{{range.NetworkSettings.Networks}}{{.IPAddress}}{{end}}", "pulse"])
+priv fn pulse_container_ips() -> Vec<str> needs { std.sys.Process } {
+    let raw = docker_text(["inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", "pulse"])
+    let out: Vec<str> = []
+    for part in raw.split(" ") {
+        let ip = part.trim()
+        if !ip.is_empty() { out.push(ip) }
+    }
+    out
 }
 
 priv fn pulse_http_ok() -> bool needs { http.Client, std.sys.Process } {
-    if health_get("http://127.0.0.1:8080/health") { return true }
-    let ip = pulse_container_ip()
-    if !ip.is_empty() && health_get("http://$ip:8080/health") { return true }
+    let health = docker_text(["inspect", "-f", "{{if .State.Health}}{{.State.Health.Status}}{{end}}", "pulse"])
+    if health == "healthy" { return true }
+    if health_get("http://pulse:8080/health") { return true }
+    for ip in pulse_container_ips() {
+        if health_get("http://$ip:8080/health") { return true }
+    }
     false
 }
 

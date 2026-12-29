@@ -5,7 +5,6 @@ services:
   pulse:
     build: .
     container_name: pulse-test
-    init: true
     restart: unless-stopped
     ports:
       - "8445:8080"

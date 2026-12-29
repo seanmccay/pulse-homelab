@@ -395,10 +395,22 @@ priv fn hosted_volume_name(slug: str) -> str { "pulse-app-$slug-data" }
 
 priv fn hosted_image_tag(slug: str, release_id: str) -> str { "pulse-app-$slug:$release_id" }
 
+priv fn hosted_cached_status(containers: Vec<LiveContainer>, name: str) -> str {
+    for c in containers {
+        if c.name == name { return c.state.clone() }
+    }
+    ""
+}
+
 priv fn hosted_refresh_one(move app: HostedApp) -> HostedApp needs { std.sys.Process } {
+    hosted_refresh_cached(move app, [])
+}
+
+priv fn hosted_refresh_cached(move app: HostedApp, containers: Vec<LiveContainer>) -> HostedApp needs { std.sys.Process } {
     if app.state == "Deploying" { return app }
     let name = hosted_container_name(app.slug)
-    let status = docker_text(["inspect", "-f", "{{.State.Status}}", name.clone()])
+    let status = hosted_cached_status(containers, name)
+    let status = if status.is_empty() && containers.is_empty() { docker_text(["inspect", "-f", "{{.State.Status}}", name.clone()]) } else { status }
     if status == "running" {
         app.state = "Running"
         app.health = "healthy"
@@ -833,7 +845,7 @@ priv fn hosted_env_same(a: Vec<HostedEnvVar>, b: Vec<HostedEnvVar>) -> bool {
 pub fn Store.hosted_origin_reply(store: Store, origin: str) -> HostedAppsReply needs { std.sys.Env, std.sys.Process } {
     let apps: Vec<HostedAppPublic> = []
     for app in store.hosted {
-        let live = if store.cfg.mode == "live" { hosted_refresh_one(move app.clone()) } else { app.clone() }
+        let live = if store.cfg.mode == "live" { hosted_refresh_cached(move app.clone(), store.live.clone()) } else { app.clone() }
         apps.push(hosted_public(live, origin))
     }
     HostedAppsReply { apps }
