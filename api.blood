@@ -93,6 +93,10 @@ layer App.Pulse(store: std.sync.Shared<std.sync.Mutex<Store>>): http.App needs {
         b.add(.Post, "/api/stacks/{id}/service-vpn", 41)?
         b.add(.Get, "/api/stacks/{id}/credentials", 18)?
         b.add(.Get, "/api/credentials", 19)?
+        b.add(.Get, "/api/updates", 50)?
+        b.add(.Put, "/api/updates/{id}", 51)?
+        b.add(.Post, "/api/updates/check", 52)?
+        b.add(.Post, "/api/updates/{id}/apply", 53)?
         b.add(.Get, "/", 13)?
         b.add(.Get, "/icons/{file}", 20)?
         b.add(.Get, "/{file}", 14)?
@@ -288,6 +292,30 @@ layer App.Pulse(store: std.sync.Shared<std.sync.Mutex<Store>>): http.App needs {
                 if s.credentials(id) is .Some(creds) { json_ok(creds) } else { json_err(404, "not_found", "stack not found") }
             })
             19 => std.sync.Shared.with_mutex(store, { s => json_ok(s.credentials_all()) })
+            50 => std.sync.Shared.with_mutex(store, { mut s => json_ok(s.updates_reply()) })
+            51 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let id = req.param(0) ?? ""
+                let body = try { req.json<UpdateWrite>()? } catch { _ => UpdateWrite {} }
+                match s.updates_put(id, body) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "update_failed", e)
+                }
+            })
+            52 => std.sync.Shared.with_mutex(store, { mut s =>
+                match s.updates_check() {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "update_check_failed", e)
+                }
+            })
+            53 => std.sync.Shared.with_mutex(store, { mut s =>
+                if readonly_block(s.cfg) is .Some(r) { return r }
+                let id = req.param(0) ?? ""
+                match s.updates_apply(id, true) {
+                    .Ok(v) => json_ok(v)
+                    .Err(e) => json_err(400, "update_apply_failed", e)
+                }
+            })
             _ => json_err(404, "not_found", "route not found")
         }
     }

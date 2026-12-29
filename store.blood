@@ -6,7 +6,12 @@ pub fn Store.open() -> Store needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
     let live = if cfg.mode == "fixture" { fixture_containers() } else { [] }
     let vpn_env = if cfg.mode == "mock" || cfg.mode == "fixture" { default_vpn_env() } else { read_text_opt(cfg.vpn_env) }
     let hosted = hosted_load(cfg)
-    Store { cfg, mock, live, events: [], seq: 0, vpn_env, hosted, service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0 }
+    let loaded = updates_load(cfg)
+    Store {
+        cfg, mock, live, events: [], seq: 0, vpn_env, hosted,
+        service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0,
+        updates: loaded.targets, update_history: loaded.history, update_last_check: loaded.last_check, update_last_tick_ns: 0
+    }
 }
 
 priv fn store_containers(store: Store) -> Vec<LiveContainer> needs { std.sys.Unix, std.sys.Net } {

@@ -6,6 +6,10 @@ pub fn main() -> u8 {
         http.DnsLookup
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
     } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "helper-update" {
+            return updates_helper_main(args)
+        }
         let opened = Store.open()
         let port = opened.cfg.port
         std.sys.Stdio.eprintln("Pulse ${opened.cfg.mode} readonly=${opened.cfg.readonly} on 0.0.0.0:$port")
@@ -13,7 +17,10 @@ pub fn main() -> u8 {
         defer std.sync.Shared.release_mutex(move store)
         provide { App.Pulse(store) } {
             try {
-                http.serve_with(port, http.ServeOptions { addr: http.ANY_ADDR }, { _ => .Continue })?
+                http.serve_with(port, http.ServeOptions { addr: http.ANY_ADDR, tick_ms: .Some(15000) }, { _ =>
+                    std.sync.Shared.with_mutex(store, { mut s => s.updates_tick() })
+                    .Continue
+                })?
                 0
             } catch {
                 _ => {

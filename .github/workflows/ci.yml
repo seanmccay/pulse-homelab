@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood 0.0.25 and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm python3-pil
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh | sh -s -- --version 0.0.25
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          sudo ln -sf /usr/lib/llvm-18/bin/wasm-ld /usr/local/bin/wasm-ld || sudo ln -sf "$(ls /usr/lib/llvm-*/bin/wasm-ld | head -1)" /usr/local/bin/wasm-ld
+
+      - name: blood check, unit tests, backend and UI wasm build
+        run: ./scripts/build.sh
+
+      - name: Browser QA (headless mock + fixture)
+        env:
+          PULSE_QA_CHROME: google-chrome
+          PULSE_QA_OUT: ${{ github.workspace }}/qa-out
+        run: ./scripts/qa/run.sh

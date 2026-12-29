@@ -457,6 +457,12 @@ pub struct Config {
     pub vpn_env: str
     pub core_compose: str
     pub apps_dir: str
+    pub update_interval: str
+    pub update_quiet_hours: str
+    pub self_update: bool
+    pub ntfy_url: str
+    pub ntfy_topic: str
+    pub health_timeout_s: u64
 }
 
 pub struct LiveContainer {
@@ -526,4 +532,69 @@ pub struct Store {
     pub service_stats: ServiceStatsReply
     pub service_stats_ready: bool
     pub service_stats_at_ns: u64
+    pub updates: Vec<UpdateTarget>
+    pub update_history: Vec<UpdateHistory>
+    pub update_last_check: str
+    pub update_last_tick_ns: u64
+}
+
+@derive(std.Json)
+pub struct UpdateTarget {
+    pub id: str = ""
+    pub kind: str = ""
+    pub name: str = ""
+    pub auto_update: bool = false
+    pub image_ref: str = ""
+    pub current_digest: str = ""
+    pub remote_digest: str = ""
+    pub status: str = ""
+    pub deferred: bool = false
+    pub self_target: bool = false
+    pub service: str = ""
+    pub project: str = ""
+}
+
+@derive(std.Json)
+pub struct UpdateHistory {
+    pub at: str = ""
+    pub id: str = ""
+    pub name: str = ""
+    pub image_ref: str = ""
+    pub old_digest: str = ""
+    pub new_digest: str = ""
+    pub result: str = ""
+    pub detail: str = ""
+}
+
+@derive(std.Json)
+pub struct UpdatesReply {
+    pub targets: Vec<UpdateTarget> = []
+    pub history: Vec<UpdateHistory> = []
+    pub interval: str = "5m"
+    pub quiet_hours: str = ""
+    pub quiet_now: bool = false
+    pub self_update: bool = false
+    pub last_check: str = ""
+}
+
+@derive(std.Json)
+pub struct UpdateWrite {
+    pub auto_update: bool = false
+    pub image_ref: str = ""
+}
+
+@derive(std.Json)
+pub struct UpdateStoreFile {
+    pub targets: Vec<UpdateTarget> = []
+    pub history: Vec<UpdateHistory> = []
+    pub last_check: str = ""
+}
+
+@derive(std.Json)
+pub struct UpdateActionReply {
+    pub ok: bool = false
+    pub id: str = ""
+    pub result: str = ""
+    pub detail: str = ""
+    pub simulated: bool = false
 }

@@ -2999,6 +2999,44 @@ def exercise_apps(browser: Browser, port: int, label: str) -> None:
     assert_apps_bounds(browser, f"{label} Apps after create")
 
 
+def exercise_updates(browser: "Browser", port: int, label: str) -> None:
+    payload = http_json(f"http://127.0.0.1:{port}/api/updates")
+    targets = payload.get("targets") or []
+    if not targets:
+        raise AssertionError(f"{label} /api/updates returned no targets")
+    jelly = next((row for row in targets if "jellyfin" in str(row.get("id", "")).lower() or row.get("name") == "Jellyfin"), None)
+    if not jelly:
+        raise AssertionError(f"{label} updates missing Jellyfin target: {targets}")
+    if not jelly.get("current_digest"):
+        raise AssertionError(f"{label} Jellyfin update row missing current digest: {jelly}")
+    browser.click_name("Updates")
+    time.sleep(0.6)
+    names = set(browser.names())
+    for needed in ("Check now", "Update now", "Updates"):
+        if needed not in names:
+            raise AssertionError(f"{label} Updates UI missing {needed!r}; have {sorted(names)[:40]}")
+    painted = visible_surface_text(browser)
+    if "Jellyfin" not in painted:
+        raise AssertionError(f"{label} Updates UI missing Jellyfin row: {painted[:240]!r}")
+    browser.shot(f"qa_{label}_updates.png")
+    browser.click_name("Check now")
+    time.sleep(0.8)
+    checked = http_json(f"http://127.0.0.1:{port}/api/updates")
+    jelly_after = next((row for row in (checked.get("targets") or []) if row.get("id") == jelly.get("id")), None)
+    if not jelly_after or not jelly_after.get("remote_digest"):
+        raise AssertionError(f"{label} Check now did not fill remote digest: {jelly_after}")
+    browser.shot(f"qa_{label}_updates_checked.png")
+    browser.click_name("Update now")
+    time.sleep(0.8)
+    applied = http_json(f"http://127.0.0.1:{port}/api/updates")
+    history = applied.get("history") or []
+    if not history:
+        raise AssertionError(f"{label} Update now did not record history: {applied}")
+    browser.shot(f"qa_{label}_updates_history.png")
+    browser.click_name("Launcher")
+    time.sleep(0.3)
+
+
 def run_mode(browser: Browser, port: int, label: str, fixture: bool) -> None:
     assert_bundled_icons(port)
     assert_apps_clean(port, fixture)
@@ -3726,6 +3764,7 @@ def run_mode(browser: Browser, port: int, label: str, fixture: bool) -> None:
     vpn_shot = browser.shot(f"qa_{label}_vpn.png")
     assert_logo_colors(vpn_shot, f"{label} vpn")
 
+    exercise_updates(browser, port, label)
     exercise_apps(browser, port, label)
     exercise_mobile_grids(browser, port, label)
 

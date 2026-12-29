@@ -63,12 +63,59 @@ Then open `http://127.0.0.1:8080`.
 | `PULSE_PROWLARR_URL`, `PULSE_PROWLARR_API_KEY` | Optional Prowlarr stats |
 | `PULSE_QBITTORRENT_URL`, `PULSE_QBITTORRENT_USERNAME`, `PULSE_QBITTORRENT_PASSWORD` | Optional qBittorrent stats |
 | `PULSE_PORTAINER_PASSWORD_FILE` | Portainer admin password file. Default `/host/portainer-admin-password` |
+| `PULSE_UPDATE_INTERVAL` | Registry poll interval. Default `5m` |
+| `PULSE_UPDATE_QUIET_HOURS` | Optional local quiet window such as `19:00-02:00`. During quiet hours Pulse detects updates but does not apply them. Manual **Update now** still runs. Default unset |
+| `PULSE_SELF_UPDATE` | When `true`, Pulse may update itself through a short-lived helper container. Default off |
+| `PULSE_UPDATE_HEALTH_TIMEOUT` | Seconds to wait for health after recreate. Default `60` |
+| `PULSE_GHCR_TOKEN` | Optional GHCR token for private packages. Never logged |
+| `PULSE_NTFY_URL`, `PULSE_NTFY_TOPIC`, `PULSE_NTFY_TOKEN` | Optional ntfy notify URL, topic, and token. Token is never logged |
 
 The sidebar hostname is `PULSE_HOST_NAME` when set, otherwise the mounted host `/etc/hostname` (`$PULSE_HOST_ROOT/etc/hostname` or `/host/etc/hostname`), otherwise the container hostname from `gethostname`. CPU, memory, and disk come from live host stats.
 
 Custom Apps persist to `$PULSE_APPS_DIR/apps.json` with `0600` permissions. An app domain such as `garden.home.arpa` opens as `http://<domain>`, or `https://<domain>` when HTTPS is configured. `PUT /api/apps/:slug/domain` saves that value.
 
 Config reads redact keys matching `*PASS*`, `*SECRET*`, `*TOKEN*`, `*KEY*`, `*AUTH*`, `*WG_*`, and `*OPENVPN_*`. VPN config reads report whether secrets are set and never echo the secret values.
+
+## Image
+
+GitHub Actions builds `linux/amd64` from the same `Dockerfile` and `CMD ["pulse"]` the live host runs today, then pushes:
+
+- `ghcr.io/seanmccay/pulse-homelab:main`
+- `ghcr.io/seanmccay/pulse-homelab:sha-<shortsha>`
+
+The image carries OCI `source` and `revision` labels. Pull it instead of building on the host:
+
+```yaml
+  pulse:
+    image: ghcr.io/seanmccay/pulse-homelab:main
+    container_name: pulse
+    restart: unless-stopped
+    environment:
+      PULSE_MODE: live
+      PULSE_UPDATE_INTERVAL: 5m
+      PULSE_SELF_UPDATE: "false"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/homelab/stacks:/srv/homelab/stacks
+      - /srv/homelab/compose.core.yml:/srv/homelab/compose.core.yml:ro
+      - /srv/homelab/data/apps:/data/apps
+```
+
+Keep `PULSE_CORE_COMPOSE` pointing at the live compose file so a self-update helper can run `docker compose -f <live compose> up -d --no-deps pulse`.
+
+## Auto-update
+
+The Updates view stores per-stack and per-app settings in `$PULSE_APPS_DIR/updates.json`: `auto_update` plus the tracked image ref, for example `ghcr.io/seanmccay/garden-tracker:main`. Every `PULSE_UPDATE_INTERVAL`, Pulse resolves the remote manifest digest through the registry v2 API and compares it with the running container `RepoDigests`. Public GHCR packages use an anonymous bearer token. Set `PULSE_GHCR_TOKEN` for private packages.
+
+On change Pulse pulls the tag, recreates only that service with `docker compose up -d --no-deps <svc>`, waits for container health or an HTTP check, and rolls back to the previous digest if the new container stays unhealthy. History records time, ref, old→new digest, and result. When ntfy is configured, Pulse sends `Updated <app> to sha-xxxx` or `Update failed, rolled back`.
+
+Pulse cannot safely recreate itself in-process. Self-update is opt-in (`PULSE_SELF_UPDATE=true`). Pulse launches a short-lived helper from the current Pulse image with the Docker socket mounted; the helper pulls, recreates `pulse`, waits for health, rolls back on failure, and exits. Leave self-update off unless the live compose file already uses the GHCR image.
+
+## CI
+
+`.github/workflows/ci.yml` runs on pull requests and pushes: `blood check`, unit tests, `./scripts/build.sh`, and the headless browser QA suite (`./scripts/qa/run.sh`) against mock and fixture backends.
+
+`.github/workflows/image.yml` runs on push to `main` and manual dispatch. It builds with Buildx, caches through GHA, and pushes to GHCR with `GITHUB_TOKEN` (`packages: write`).
 
 ## Modes
 
@@ -110,7 +157,7 @@ The harness builds Pulse if needed, starts mock mode and the fixture, then click
 
 ## API
 
-`GET /health` · `GET /api/overview` · `GET /api/service-stats` · `GET|POST /api/apps` · `PATCH|DELETE /api/apps/:slug` · `PUT /api/apps/:slug/domain` · `POST /api/apps/:slug/deploy` · `POST /api/apps/:slug/rollback` · `POST /api/apps/:slug/action` · `POST /api/apps/:slug/rotate-token` · `GET /api/apps/:slug/logs` · `GET /api/stacks` · `POST /api/stacks/:id/action` · `GET|PUT /api/stacks/:id/config` · `GET /api/stacks/:id/credentials` · `GET /api/credentials` · `GET /api/catalog` · `POST /api/catalog/:id/install` · `POST /api/catalog/install` · `DELETE /api/stacks/:id` · `GET /api/containers/:id/logs` · `GET /api/system/stats` · `GET /api/vpn/status` · `GET|PUT /api/vpn/config` · `POST /api/vpn/restart` · `GET /api/events`
+`GET /health` · `GET /api/overview` · `GET /api/service-stats` · `GET|POST /api/apps` · `PATCH|DELETE /api/apps/:slug` · `PUT /api/apps/:slug/domain` · `POST /api/apps/:slug/deploy` · `POST /api/apps/:slug/rollback` · `POST /api/apps/:slug/action` · `POST /api/apps/:slug/rotate-token` · `GET /api/apps/:slug/logs` · `GET /api/stacks` · `POST /api/stacks/:id/action` · `GET|PUT /api/stacks/:id/config` · `GET /api/stacks/:id/credentials` · `GET /api/credentials` · `GET /api/catalog` · `POST /api/catalog/:id/install` · `POST /api/catalog/install` · `DELETE /api/stacks/:id` · `GET /api/containers/:id/logs` · `GET /api/system/stats` · `GET /api/vpn/status` · `GET|PUT /api/vpn/config` · `POST /api/vpn/restart` · `GET /api/updates` · `PUT /api/updates/:id` · `POST /api/updates/check` · `POST /api/updates/:id/apply` · `GET /api/events`
 
 ## License
 

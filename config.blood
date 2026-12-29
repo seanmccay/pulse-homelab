@@ -29,5 +29,11 @@ pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } {
         vpn_env: env_or("PULSE_VPN_ENV", join2(homelab_root, ".env"))
         core_compose: env_or("PULSE_CORE_COMPOSE", join2(homelab_root, "compose.core.yml"))
         apps_dir: env_or("PULSE_APPS_DIR", if file_exists("/data/apps") { "/data/apps" } else { "/tmp/pulse-apps" })
+        update_interval: env_or("PULSE_UPDATE_INTERVAL", "5m")
+        update_quiet_hours: env_or("PULSE_UPDATE_QUIET_HOURS", "")
+        self_update: env_flag("PULSE_SELF_UPDATE")
+        ntfy_url: env_or("PULSE_NTFY_URL", "")
+        ntfy_topic: env_or("PULSE_NTFY_TOPIC", "")
+        health_timeout_s: parse_u64_or(env_or("PULSE_UPDATE_HEALTH_TIMEOUT", "60"), 60)
     }
 }

@@ -1,7 +1,7 @@
 import { start } from './host.js'
 import { logoState, setIconRedraw } from './icons.js'
 
-const kinds = { health: 0, apps: 1, stacks: 2, catalog: 3, stats: 4, vpn: 5, config: 6, logs: 7, notice: 8, vpnConfig: 9, credentials: 10, actionError: 11, vpnUi: 12, actionBusy: 13, hosted: 14, hostedLogs: 15, appUi: 16, serviceStats: 17, vpnSecrets: 18 }
+const kinds = { health: 0, apps: 1, stacks: 2, catalog: 3, stats: 4, vpn: 5, config: 6, logs: 7, notice: 8, vpnConfig: 9, credentials: 10, actionError: 11, vpnUi: 12, actionBusy: 13, hosted: 14, hostedLogs: 15, appUi: 16, serviceStats: 17, vpnSecrets: 18, updates: 19 }
 const VPN_FIELD_LABELS = new Set([
   'Provider',
   'Server Country / Region',
@@ -165,7 +165,7 @@ function flattenCredValues(payload) {
 }
 
 async function refresh(ui, host) {
-  const [health, apps, stacks, catalog, stats, vpn, vpnConfig, hosted] = await Promise.all([
+  const [health, apps, stacks, catalog, stats, vpn, vpnConfig, hosted, updates] = await Promise.all([
     getJson('/health'),
     getJson('/api/overview'),
     getJson('/api/stacks'),
@@ -174,6 +174,7 @@ async function refresh(ui, host) {
     getJson('/api/vpn/status'),
     getJson('/api/vpn/config'),
     getJson('/api/apps'),
+    getJson('/api/updates'),
   ])
   setJson(ui, kinds.health, health.text)
   setJson(ui, kinds.apps, apps.text)
@@ -184,6 +185,7 @@ async function refresh(ui, host) {
   setJson(ui, kinds.stats, stats.text)
   setJson(ui, kinds.vpn, vpn.text)
   setJson(ui, kinds.vpnConfig, vpnConfig.text)
+  setJson(ui, kinds.updates, updates.ok ? updates.text : '{"targets":[],"history":[]}')
   const selected = readExport(ui, 'pulse_selected')
   if (selected) {
     const cfg = await getJson(`/api/stacks/${encodeURIComponent(selected)}/config`)
@@ -657,6 +659,56 @@ async function runAction(ui, pending) {
   }
   if (pending === 'vpn-restart') {
     await restartVpn(ui)
+    return
+  }
+  if (pending === 'update-check') {
+    const res = await fetch('/api/updates/check', { method: 'POST' })
+    const text = await res.text()
+    setJson(ui, kinds.notice, `${res.ok ? 'ok' : 'err'}:${noticeText(res.ok, text, 'checked for updates')}`)
+    if (res.ok) {
+      setJson(ui, kinds.updates, text)
+      scheduleNoticeClear(ui)
+    }
+    return
+  }
+  if (pending.startsWith('update-now:')) {
+    const id = pending.slice('update-now:'.length)
+    const res = await fetch(`/api/updates/${encodeURIComponent(id)}/apply`, { method: 'POST' })
+    const text = await res.text()
+    setJson(ui, kinds.notice, `${res.ok ? 'ok' : 'err'}:${noticeText(res.ok, text, `updated ${id}`)}`)
+    const updates = await getJson('/api/updates')
+    setJson(ui, kinds.updates, updates.ok ? updates.text : '{"targets":[],"history":[]}')
+    if (res.ok) scheduleNoticeClear(ui)
+    return
+  }
+  if (pending.startsWith('update-toggle:') || pending.startsWith('update-ref:')) {
+    const current = await getJson('/api/updates')
+    let payload = { targets: [] }
+    try { payload = JSON.parse(current.ok ? current.text : '{"targets":[]}') } catch { payload = { targets: [] } }
+    let id = ''
+    let auto = false
+    let imageRef = ''
+    if (pending.startsWith('update-toggle:')) {
+      id = pending.slice('update-toggle:'.length)
+      const row = (payload.targets || []).find(t => t.id === id) || {}
+      auto = !row.auto_update
+      imageRef = row.image_ref || ''
+    } else {
+      const rest = pending.slice('update-ref:'.length)
+      const cut = rest.indexOf(':')
+      id = cut >= 0 ? rest.slice(0, cut) : rest
+      imageRef = cut >= 0 ? rest.slice(cut + 1) : ''
+      const row = (payload.targets || []).find(t => t.id === id) || {}
+      auto = !!row.auto_update
+    }
+    const res = await fetch(`/api/updates/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ auto_update: auto, image_ref: imageRef }),
+    })
+    const text = await res.text()
+    if (res.ok) setJson(ui, kinds.updates, text)
+    else setJson(ui, kinds.notice, `err:${noticeText(false, text, 'could not save update settings')}`)
     return
   }
   if (pending.startsWith('action:')) {
