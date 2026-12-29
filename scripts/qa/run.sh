@@ -9,4 +9,4 @@ cd "$root"
 if [[ ! -x ./pulse || ! -f ./web/surface.wasm ]]; then
   ./scripts/build.sh
 fi
-python3 "$root/scripts/qa/run.py"
+python3 -u "$root/scripts/qa/run.py"

@@ -3,10 +3,12 @@ name: CI
 on:
   pull_request:
   push:
+    branches: [main]
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -22,7 +24,10 @@ jobs:
         run: ./scripts/build.sh
 
       - name: Browser QA (headless mock + fixture)
+        timeout-minutes: 25
         env:
+          PYTHONUNBUFFERED: "1"
           PULSE_QA_CHROME: google-chrome
           PULSE_QA_OUT: ${{ github.workspace }}/qa-out
+          PULSE_QA_TIMEOUT: "1500"
         run: ./scripts/qa/run.sh

@@ -21,7 +21,8 @@ from pathlib import Path
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[2]
-CHROME = os.environ.get("PULSE_QA_CHROME", "google-chrome")
+CHROME = os.environ.get("PULSE_QA_CHROME", "")
+QA_TIMEOUT = int(os.environ.get("PULSE_QA_TIMEOUT", "1500"))
 CDP_PORT = int(os.environ.get("PULSE_QA_CDP", "9224"))
 MOCK_PORT = int(os.environ.get("PULSE_QA_MOCK_PORT", "18090"))
 FIXTURE_PORT = int(os.environ.get("PULSE_QA_FIXTURE_PORT", "18091"))
@@ -69,15 +70,33 @@ def resolve_qa_out() -> Path:
 OUT = resolve_qa_out()
 
 
-def wait_port(port: int, timeout: float = 20.0) -> None:
+def log(message: str) -> None:
+    print(message, flush=True)
+
+
+def resolve_chrome() -> str:
+    candidates = [CHROME] if CHROME else []
+    candidates.extend(["google-chrome", "google-chrome-stable", "chromium-browser", "chromium"])
+    for name in candidates:
+        if not name:
+            continue
+        path = shutil.which(name)
+        if path:
+            return path
+    raise SystemExit("no Chrome/Chromium binary found for headless QA")
+
+
+def wait_port(port: int, timeout: float = 20.0, proc: subprocess.Popen | None = None) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise SystemExit(f"process exited with {proc.returncode} before port {port} opened")
         with socket.socket() as sock:
             sock.settimeout(0.3)
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 return
         time.sleep(0.15)
-    raise SystemExit(f"port {port} did not open")
+    raise SystemExit(f"port {port} did not open within {timeout:.0f}s")
 
 
 def http_json(url: str):
@@ -3888,46 +3907,87 @@ def start_pulse(mode: str, port: int) -> subprocess.Popen:
         env.pop("PULSE_HOST_NAME", None)
     log = open(f"/tmp/pulse-qa-{mode}.log", "w")
     proc = subprocess.Popen([str(ROOT / "pulse")], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
-    wait_port(port)
+    wait_port(port, proc=proc)
+    log_line = f"started Pulse {mode} on {port}"
+    log(log_line)
     return proc
 
 
 def start_chrome() -> subprocess.Popen:
     user_dir = f"/tmp/pulse-qa-chrome-{CDP_PORT}"
+    chrome = resolve_chrome()
+    chrome_log = open("/tmp/pulse-qa-chrome.log", "w")
     proc = subprocess.Popen([
-        CHROME, "--headless=new", "--disable-gpu", "--no-sandbox",
+        chrome, "--headless=new", "--disable-gpu", "--no-sandbox",
+        "--disable-dev-shm-usage", "--disable-software-rasterizer",
         "--enable-features=ClipboardCustomFormats",
+        "--remote-debugging-address=127.0.0.1",
         f"--remote-debugging-port={CDP_PORT}", f"--user-data-dir={user_dir}",
         "--window-size=1440,900", "about:blank",
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    wait_port(CDP_PORT)
+    ], stdout=chrome_log, stderr=subprocess.STDOUT)
+    try:
+        wait_port(CDP_PORT, proc=proc)
+    except SystemExit:
+        chrome_log.flush()
+        try:
+            detail = Path("/tmp/pulse-qa-chrome.log").read_text(encoding="utf-8", errors="replace")[-2000:]
+        except OSError:
+            detail = ""
+        raise SystemExit(f"Chrome CDP port {CDP_PORT} did not open\n{detail}")
+    log(f"started Chrome CDP on {CDP_PORT} using {chrome}")
     return proc
+
+
+def _stop_procs(procs: list[subprocess.Popen], stats_servers: list[ThreadingHTTPServer]) -> None:
+    for proc in procs:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+    time.sleep(0.3)
+    for proc in procs:
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+    for server in stats_servers:
+        server.shutdown()
 
 
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     procs: list[subprocess.Popen] = []
     stats_servers: list[ThreadingHTTPServer] = []
+
+    def _timeout(_signum, _frame) -> None:
+        log(f"QA timed out after {QA_TIMEOUT}s")
+        _stop_procs(procs, stats_servers)
+        raise SystemExit(f"QA timed out after {QA_TIMEOUT}s")
+
+    signal.signal(signal.SIGALRM, _timeout)
+    signal.alarm(QA_TIMEOUT)
     try:
+        log("QA starting mock + fixture headless suite")
         stats_servers = start_stats_stubs()
         procs.append(start_pulse("mock", MOCK_PORT))
         procs.append(start_pulse("fixture", FIXTURE_PORT))
         procs.append(start_chrome())
         browser = Browser()
+        log("running mock QA")
         run_mode(browser, MOCK_PORT, "mock", False)
+        log("mock QA passed")
+        log("running fixture QA")
         run_mode(browser, FIXTURE_PORT, "fixture", True)
-        print("QA passed")
-        print(f"screenshots in {OUT}")
+        log("fixture QA passed")
+        print("QA passed", flush=True)
+        print(f"screenshots in {OUT}", flush=True)
         return 0
+    except Exception as exc:
+        log(f"QA failed: {exc}")
+        raise
     finally:
-        for proc in procs:
-            proc.send_signal(signal.SIGTERM)
-        time.sleep(0.3)
-        for proc in procs:
-            if proc.poll() is None:
-                proc.kill()
-        for server in stats_servers:
-            server.shutdown()
+        signal.alarm(0)
+        _stop_procs(procs, stats_servers)
 
 
 if __name__ == "__main__":
