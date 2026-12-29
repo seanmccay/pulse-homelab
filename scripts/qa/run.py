@@ -3905,11 +3905,10 @@ def start_pulse(mode: str, port: int) -> subprocess.Popen:
         env["PULSE_HOST_NAME"] = FIXTURE_HOST_NAME
     else:
         env.pop("PULSE_HOST_NAME", None)
-    log = open(f"/tmp/pulse-qa-{mode}.log", "w")
-    proc = subprocess.Popen([str(ROOT / "pulse")], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    pulse_log = open(f"/tmp/pulse-qa-{mode}.log", "w")
+    proc = subprocess.Popen([str(ROOT / "pulse")], cwd=ROOT, env=env, stdout=pulse_log, stderr=subprocess.STDOUT)
     wait_port(port, proc=proc)
-    log_line = f"started Pulse {mode} on {port}"
-    log(log_line)
+    log(f"started Pulse {mode} on {port}")
     return proc
 
 
