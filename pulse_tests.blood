@@ -223,8 +223,14 @@ test "catalog batch install reports per-module results" {
         vpn_env: ".env"
         core_compose: "compose.core.yml"
         apps_dir: "/tmp/pulse-apps-test"
+        update_interval: "5m"
+        update_quiet_hours: ""
+        self_update: false
+        ntfy_url: ""
+        ntfy_topic: ""
+        health_timeout_s: 60
     }
-    let store = Store { cfg, mock: mock_seed(), live: [], events: [], seq: 0, vpn_env: "", hosted: [], service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0 }
+    let store = Store { cfg, mock: mock_seed(), live: [], events: [], seq: 0, vpn_env: "", hosted: [], service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0, updates: [], update_history: [], update_last_check: "", update_last_tick_ns: 0 }
     let reply = store.install_batch(InstallBatchWrite { ids: ["plex", "navidrome", "jellyfin"], vpn: false })
     assert reply.installed.contains("plex")
     assert reply.installed.contains("navidrome")
@@ -266,6 +272,12 @@ test "module install synthesizes compose from image metadata" {
         vpn_env: ".env"
         core_compose: "compose.core.yml"
         apps_dir: "/tmp/pulse-apps-test"
+        update_interval: "5m"
+        update_quiet_hours: ""
+        self_update: false
+        ntfy_url: ""
+        ntfy_topic: ""
+        health_timeout_s: 60
     }
     let yml = synthesize_compose(app, cfg, "plex", false)
     assert yml.contains("linuxserver/plex:latest")
@@ -891,4 +903,65 @@ test "inspect NetworkMode container ids resolve to Gluetun" {
     let jelly_row = stack.containers.filter { c => c.service == "jellyfin" }
     assert jelly_row.len() == 1
     assert !jelly_row[0].via_vpn
+}
+
+test "digest compare treats matching repo digests as current" {
+    assert digests_equal("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert digests_equal("ghcr.io/seanmccay/garden-tracker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    assert !digest_changed("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert digest_changed("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    assert digest_changed("", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    assert !digest_changed("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "")
+}
+
+test "quiet hours overnight window defers evening and early morning" {
+    assert !quiet_hours_active("", "21:00")
+    assert quiet_hours_active("19:00-02:00", "19:00")
+    assert quiet_hours_active("19:00-02:00", "23:30")
+    assert quiet_hours_active("19:00-02:00", "01:59")
+    assert !quiet_hours_active("19:00-02:00", "02:00")
+    assert !quiet_hours_active("19:00-02:00", "12:00")
+    assert quiet_hours_active("09:00-17:00", "10:15")
+    assert !quiet_hours_active("09:00-17:00", "17:00")
+}
+
+test "rollback path triggers when health check fails" {
+    assert update_should_rollback(false)
+    assert !update_should_rollback(true)
+}
+
+test "repo digest is read from fixture inspect json" {
+    let body = "[{\"RepoDigests\":[\"ghcr.io/seanmccay/garden-tracker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]}]"
+    let digest = repo_digest_from_inspect(body, "ghcr.io/seanmccay/garden-tracker:main")
+    assert digest == "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let parsed = parse_image_ref("ghcr.io/seanmccay/garden-tracker:main")
+    assert parsed.registry == "ghcr.io"
+    assert parsed.repository == "seanmccay/garden-tracker"
+    assert parsed.tag == "main"
+    let hub = parse_image_ref("jellyfin/jellyfin:12.4")
+    assert hub.registry == "docker.io"
+    assert hub.repository == "jellyfin/jellyfin"
+}
+
+test "registry auth helpers parse bearer challenge and token json" {
+    let parsed = parse_www_authenticate("Bearer realm=\"https://ghcr.io/token\",service=\"ghcr.io\",scope=\"repository:seanmccay/pulse-homelab:pull\"")
+    assert parsed.0 == "https://ghcr.io/token"
+    assert parsed.1 == "ghcr.io"
+    assert parsed.2 == "repository:seanmccay/pulse-homelab:pull"
+    assert parse_token_json("{\"token\":\"abc\"}") == "abc"
+    assert parse_token_json("{\"access_token\":\"xyz\"}") == "xyz"
+    assert parse_update_interval_s("5m") == 300
+    assert parse_update_interval_s("30s") == 30
+}
+
+test "fixture check marks jellyfin update available" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let cfg = Config.load()
+        cfg.mode = "fixture"
+        cfg.apps_dir = "/tmp/pulse-update-test"
+        let loaded = updates_load(cfg)
+        assert loaded.targets.len() >= 1
+        assert loaded.targets[0].id == "sb-jellyfin" || loaded.targets[0].name == "Jellyfin"
+        assert digest_changed(loaded.targets[0].current_digest, fixture_remote_digest(loaded.targets[0].image_ref))
+    }
 }

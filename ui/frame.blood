@@ -198,6 +198,7 @@ pub fn pulse_set_json(handle: u64, kind: u32, data: [u8]) -> bool {
         16 => hydrate_app_feedback(mut s.model, text)
         17 => s.model.service_stats = text.clone()
         18 => s.model.vpn_secrets = text.clone()
+        19 => s.model.updates = text.clone()
         _ => {
             if s.model.notice != text { s.model.toast_detail = false }
             s.model.notice = text.clone()

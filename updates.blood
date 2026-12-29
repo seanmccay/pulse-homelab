@@ -1,0 +1,740 @@
+namespace pulse
+
+priv fn updates_file(cfg: Config) -> str {
+    join2(cfg.apps_dir, "updates.json")
+}
+
+priv fn updates_now() -> str needs { std.sys.Process } {
+    hosted_now()
+}
+
+priv fn updates_local_hhmm() -> str needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command("date")
+        std.sys.arg(mut cmd, "+%H:%M")
+        let out = std.sys.Process.run_status(cmd)?
+        let stamp = out.stdout.trim()
+        if stamp.len() >= 5 { stamp[0..5].clone() } else { "00:00" }
+    } catch { _ => "00:00" }
+}
+
+pub fn parse_hhmm(raw: str) -> Option<u64> {
+    let t = raw.trim()
+    if t.len() != 5 || t.byte(2) != ':' { return .None }
+    let h = parse_u64_or(t[0..2], 99)
+    let m = parse_u64_or(t[3..5], 99)
+    if h > 23 || m > 59 { return .None }
+    .Some(h * 60 + m)
+}
+
+pub fn quiet_hours_active(spec: str, hhmm: str) -> bool {
+    let t = spec.trim()
+    if t.is_empty() { return false }
+    let parts = t.split("-")
+    if parts.len() != 2 { return false }
+    let .Some(start) = parse_hhmm(parts[0]) else { return false }
+    let .Some(end) = parse_hhmm(parts[1]) else { return false }
+    let .Some(now) = parse_hhmm(hhmm) else { return false }
+    if start == end { return false }
+    if start < end { now >= start && now < end } else { now >= start || now < end }
+}
+
+pub fn parse_update_interval_s(raw: str) -> u64 {
+    let t = lower_ascii(raw.trim())
+    if t.is_empty() { return 300 }
+    if t.ends_with("ms") { return 1 }
+    if t.ends_with("s") && t.len() > 1 { return parse_u64_or(t[0..(t.len() - 1)], 300) }
+    if t.ends_with("m") && t.len() > 1 { return parse_u64_or(t[0..(t.len() - 1)], 5) * 60 }
+    if t.ends_with("h") && t.len() > 1 { return parse_u64_or(t[0..(t.len() - 1)], 1) * 3600 }
+    parse_u64_or(t, 300)
+}
+
+pub fn normalize_digest(raw: str) -> str {
+    let t = raw.trim()
+    if t.is_empty() { return "" }
+    if t.contains("@sha256:") {
+        let parts = t.split("@sha256:")
+        if parts.len() >= 2 { return "sha256:${parts[1]}" }
+    }
+    if t.starts_with("sha256:") { return t.clone() }
+    if t.len() == 64 { return "sha256:$t" }
+    t.clone()
+}
+
+pub fn digest_short(raw: str) -> str {
+    let d = normalize_digest(raw)
+    let hex = if d.starts_with("sha256:") && d.len() > 7 { d[7..d.len()].clone() } else { d.clone() }
+    if hex.len() <= 12 { hex.clone() } else { hex[0..12].clone() }
+}
+
+pub fn digests_equal(a: str, b: str) -> bool {
+    let left = normalize_digest(a)
+    let right = normalize_digest(b)
+    !left.is_empty() && left == right
+}
+
+pub fn digest_changed(current: str, remote: str) -> bool {
+    let cur = normalize_digest(current)
+    let rem = normalize_digest(remote)
+    !rem.is_empty() && (cur.is_empty() || cur != rem)
+}
+
+pub fn image_ref_without_digest(image: str) -> str {
+    let t = image.trim()
+    if t.contains("@") {
+        let parts = t.split("@")
+        if parts.len() >= 1 { return parts[0].clone() }
+    }
+    t.clone()
+}
+
+pub struct ImageRef {
+    pub registry: str
+    pub repository: str
+    pub tag: str
+}
+
+pub fn parse_image_ref(raw: str) -> ImageRef {
+    let cleaned = image_ref_without_digest(raw)
+    let slash = cleaned.find("/") ?? cleaned.len()
+    let first = if slash < cleaned.len() { cleaned[0..slash].clone() } else { cleaned.clone() }
+    let has_registry = first.contains(".") || first.contains(":") || first == "localhost"
+    let registry = if has_registry { first.clone() } else { "docker.io" }
+    let rest = if has_registry && slash < cleaned.len() { cleaned[(slash + 1)..cleaned.len()].clone() } else { cleaned.clone() }
+    let colon = rest.find(":") ?? rest.len()
+    let name = if colon < rest.len() { rest[0..colon].clone() } else { rest.clone() }
+    let tag = if colon < rest.len() { rest[(colon + 1)..rest.len()].clone() } else { "latest" }
+    let repository = if registry == "docker.io" && !name.contains("/") { "library/$name" } else { name.clone() }
+    ImageRef { registry, repository, tag }
+}
+
+pub fn parse_www_authenticate(header: str) -> (str, str, str) {
+    let realm = auth_param(header, "realm")
+    let service = auth_param(header, "service")
+    let scope = auth_param(header, "scope")
+    (realm, service, scope)
+}
+
+priv fn auth_param(header: str, key: str) -> str {
+    let needle = "$key=\""
+    let at = header.find(needle) ?? header.len()
+    if at >= header.len() { return "" }
+    let start = at + needle.len()
+    if start >= header.len() { return "" }
+    let rest = header[start..header.len()]
+    let end = rest.find("\"") ?? rest.len()
+    rest[0..end].clone()
+}
+
+pub fn parse_token_json(body: str) -> str {
+    let c = json_cursor(body)
+    let tok = json_str(c, "token")
+    if !tok.is_empty() { return tok }
+    json_str(c, "access_token")
+}
+
+pub fn repo_digest_from_inspect(body: str, image_ref: str) -> str {
+    if body.trim().is_empty() { return "" }
+    try {
+        let cur = json_cursor(body)
+        let root = if cur.next_elem()? is .Some(el) { el } else { json_cursor(body) }
+        if root.get_field("RepoDigests")? is .Some(list) {
+            let want = image_ref_without_digest(image_ref)
+            let parsed = parse_image_ref(want)
+            let prefix = "${parsed.registry}/${parsed.repository}@"
+            let docker_prefix = "${parsed.repository}@"
+            let digests = list
+            let fallback = ""
+            while digests.next_elem()? is .Some(el) {
+                let item = el.as_str() ?? ""
+                if fallback.is_empty() { fallback = normalize_digest(item) }
+                if item.starts_with(prefix) || item.starts_with(docker_prefix) || item.contains("${parsed.repository}@") {
+                    return normalize_digest(item)
+                }
+            }
+            return fallback
+        }
+        ""
+    } catch { _ => "" }
+}
+
+pub fn update_should_rollback(healthy: bool) -> bool {
+    !healthy
+}
+
+pub fn fixture_remote_digest(image_ref: str) -> str {
+    let r = image_ref_without_digest(image_ref)
+    if r.contains("jellyfin") { "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    else if r.contains("garden") { "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+    else if r.contains("pulse-homelab") || r.ends_with("/pulse:main") || r.contains("pulse:local") { "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" }
+    else if r.contains("fail-health") { "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }
+    else { "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" }
+}
+
+priv fn update_timeout() -> http.ClientTimeout {
+    http.ClientTimeout { total_ms: 8000, connect_ms: 2500, headers_ms: 4000, idle_ms: 4000 }
+}
+
+priv fn update_http(method: str, url: str, token: str, accept: str) -> Result<(u16, str, str, str), str> needs { http.Client } {
+    try {
+        let req0 = if method == "HEAD" { http.ClientRequest.get(url) } else { http.ClientRequest.get(url) }
+        let req1 = if accept.is_empty() { req0 } else { req0.with_header("Accept", accept)? }
+        let req2 = if token.is_empty() { req1 } else { req1.with_header("Authorization", "Bearer $token")? }
+        let resp = http.Client.execute(req2.with_timeout(update_timeout()))?
+        let digest = resp.header("docker-content-digest") ?? (resp.header("Docker-Content-Digest") ?? "")
+        let auth = resp.header("www-authenticate") ?? (resp.header("Www-Authenticate") ?? "")
+        let text = resp.text() ?? ""
+        .Ok((resp.status, text, digest, auth))
+    } catch { _ => .Err("registry request failed") }
+}
+
+priv fn ghcr_token() -> str needs { std.sys.Env } {
+    (std.sys.Env.var("PULSE_GHCR_TOKEN") ?? "").trim()
+}
+
+priv fn registry_bearer(parsed: ImageRef) -> str needs { http.Client, std.sys.Env } {
+    let scope = "repository:${parsed.repository}:pull"
+    let url = if parsed.registry == "ghcr.io" {
+        "https://ghcr.io/token?service=ghcr.io&scope=$scope"
+    } else if parsed.registry == "docker.io" {
+        "https://auth.docker.io/token?service=registry.docker.io&scope=$scope"
+    } else {
+        "https://${parsed.registry}/token?service=${parsed.registry}&scope=$scope"
+    }
+    let secret = ghcr_token()
+    match update_http("GET", url, secret, "") {
+        .Ok(row) => parse_token_json(row.1)
+        .Err(_) => ""
+    }
+}
+
+pub fn registry_manifest_digest(image_ref: str) -> Result<str, str> needs { http.Client, std.sys.Env } {
+    let parsed = parse_image_ref(image_ref)
+    if parsed.repository.is_empty() || parsed.tag.is_empty() { return .Err("invalid image ref") }
+    let host = if parsed.registry == "docker.io" { "registry-1.docker.io" } else { parsed.registry.clone() }
+    let url = "https://$host/v2/${parsed.repository}/manifests/${parsed.tag}"
+    let accept = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
+    let secret = ghcr_token()
+    match update_http("GET", url, secret, accept) {
+        .Ok(row) => {
+            if row.0 == 200 && !row.2.is_empty() { return .Ok(normalize_digest(row.2)) }
+            if row.0 == 401 || row.0 == 403 {
+                let bearer = registry_bearer(parsed)
+                if bearer.is_empty() { return .Err("registry authentication failed") }
+                match update_http("GET", url, bearer, accept) {
+                    .Ok(next) => {
+                        if next.0 == 200 && !next.2.is_empty() { .Ok(normalize_digest(next.2)) }
+                        else { .Err("registry digest missing") }
+                    }
+                    .Err(e) => .Err(e)
+                }
+            } else if row.0 == 200 {
+                .Err("registry digest missing")
+            } else {
+                .Err("registry returned ${row.0}")
+            }
+        }
+        .Err(e) => .Err(e)
+    }
+}
+
+priv fn docker_image_inspect(image: str) -> str needs { std.sys.Process } {
+    docker_text(["image", "inspect", image.clone()])
+}
+
+priv fn running_repo_digest(container: str, image_ref: str) -> str needs { std.sys.Process } {
+    if container.is_empty() { return "" }
+    let image_id = docker_text(["inspect", "-f", "{{.Image}}", container.clone()])
+    if image_id.is_empty() { return "" }
+    let body = docker_image_inspect(image_id)
+    let digest = repo_digest_from_inspect(body, image_ref)
+    if !digest.is_empty() { return digest }
+    normalize_digest(image_id)
+}
+
+priv fn container_health_ok(name: str) -> bool needs { std.sys.Process } {
+    let health = docker_text(["inspect", "-f", "{{if .State.Health}}{{.State.Health.Status}}{{end}}", name.clone()])
+    if health == "healthy" { return true }
+    if health == "unhealthy" { return false }
+    let status = docker_text(["inspect", "-f", "{{.State.Status}}", name.clone()])
+    status == "running"
+}
+
+priv fn wait_container_health(name: str, timeout_s: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let limit = if timeout_s == 0 { 60 } else { timeout_s }
+    let steps = limit * 2
+    let i: u64 = 0
+    while i < steps {
+        if container_health_ok(name) { return true }
+        std.time.sleep(std.time.millis(500))
+        i += 1
+    }
+    false
+}
+
+priv fn ntfy_token() -> str needs { std.sys.Env } {
+    (std.sys.Env.var("PULSE_NTFY_TOKEN") ?? "").trim()
+}
+
+priv fn ntfy_send(cfg: Config, message: str) needs { http.Client, std.sys.Env } {
+    if cfg.ntfy_url.trim().is_empty() || cfg.ntfy_topic.trim().is_empty() { return }
+    let base = std.text.trim_matches(cfg.ntfy_url.trim(), "/")
+    let url = "$base/${cfg.ntfy_topic.trim()}"
+    try {
+        let req0 = http.ClientRequest.post(url).with_text_body(message)
+        let token = ntfy_token()
+        let req1 = if token.is_empty() { req0 } else { req0.with_header("Authorization", "Bearer $token")? }
+        let _ = http.Client.execute(req1.with_timeout(update_timeout()))?
+        ()
+    } catch { _ => () }
+}
+
+priv fn updates_persist(store: Store) needs { std.sys.Fs, std.sys.Process } {
+    try {
+        ensure_dir(store.cfg.apps_dir)?
+        let path = updates_file(store.cfg)
+        atomic_write_text(path, std.json.encode(UpdateStoreFile { targets: store.updates.clone(), history: store.update_history.clone(), last_check: store.update_last_check.clone() }))?
+        chmod_600(path)
+    } catch { _ => () }
+}
+
+pub fn updates_load(cfg: Config) -> UpdateStoreFile needs { std.sys.Fs } {
+    let path = updates_file(cfg)
+    if file_exists(path) {
+        let text = read_text_opt(path)
+        if !text.trim().is_empty() {
+            try { return std.json.decode<UpdateStoreFile>(text)? } catch { _ => () }
+        }
+    }
+    if cfg.mode == "mock" || cfg.mode == "fixture" { return updates_seed(cfg) }
+    UpdateStoreFile {}
+}
+
+priv fn updates_seed(cfg: Config) -> UpdateStoreFile {
+    let jelly_id = if cfg.mode == "fixture" { "sb-jellyfin" } else { "jellyfin" }
+    let jelly_ref = "jellyfin/jellyfin:12.4"
+    let garden_ns = "ghcr.io/example"
+    let targets: Vec<UpdateTarget> = [
+        UpdateTarget {
+            id: jelly_id.clone()
+            kind: "stack"
+            name: "Jellyfin"
+            auto_update: true
+            image_ref: jelly_ref
+            current_digest: "sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771"
+            remote_digest: fixture_remote_digest(jelly_ref)
+            status: "available"
+            deferred: false
+            self_target: false
+            service: "jellyfin"
+            project: jelly_id.clone()
+        },
+        UpdateTarget {
+            id: "shelbys-garden"
+            kind: "app"
+            name: "Shelby's Garden"
+            auto_update: false
+            image_ref: "$garden_ns/garden-tracker:main"
+            current_digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+            remote_digest: ""
+            status: "idle"
+            deferred: false
+            self_target: false
+            service: "app"
+            project: "shelbys-garden"
+        },
+        UpdateTarget {
+            id: "pulse"
+            kind: "pulse"
+            name: "Pulse"
+            auto_update: false
+            image_ref: "ghcr.io/seanmccay/pulse-homelab:main"
+            current_digest: "sha256:4848484848484848484848484848484848484848484848484848484848484848"
+            remote_digest: ""
+            status: "idle"
+            deferred: false
+            self_target: true
+            service: "pulse"
+            project: "pulse"
+        }
+    ]
+    UpdateStoreFile { targets, history: [], last_check: "" }
+}
+
+priv fn find_update(targets: Vec<UpdateTarget>, id: str) -> Option<u64> {
+    for i in 0..targets.len() {
+        if targets[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn upsert_target(mut targets: Vec<UpdateTarget>, move row: UpdateTarget) {
+    let found: Option<u64> = .None
+    for n in 0..targets.len() {
+        if targets[n].id == row.id { found = .Some(n) }
+    }
+    if found is .Some(i) {
+        let keep = targets[i].clone()
+        row.auto_update = keep.auto_update
+        if !keep.image_ref.is_empty() { row.image_ref = keep.image_ref.clone() }
+        if row.current_digest.is_empty() { row.current_digest = keep.current_digest.clone() }
+        if row.remote_digest.is_empty() { row.remote_digest = keep.remote_digest.clone() }
+        if row.status == "idle" && !keep.status.is_empty() { row.status = keep.status.clone() }
+        targets[i] = row
+        return
+    }
+    targets.push(move row)
+}
+
+priv fn discover_targets(store: Store) -> Vec<UpdateTarget> needs { std.sys.Unix, std.sys.Net, std.sys.Process } {
+    let out: Vec<UpdateTarget> = store.updates.clone()
+    if store.cfg.mode == "mock" {
+        for s in store.mock {
+            let image = if s.containers.is_empty() { "" } else { s.containers[0].image.clone() }
+            let digest = if s.containers.is_empty() { "" } else { s.containers[0].digest.clone() }
+            upsert_target(mut out, UpdateTarget {
+                id: s.id.clone(), kind: "stack", name: s.name.clone(), auto_update: false,
+                image_ref: image_ref_without_digest(image), current_digest: digest, remote_digest: "",
+                status: "idle", deferred: false, self_target: false, service: s.id.clone(), project: s.id.clone()
+            })
+        }
+    } else {
+        let containers = if store.cfg.mode == "fixture" { store.live.clone() } else { docker_list(store.cfg.docker_sock) }
+        for c in containers {
+            let project = label_get(c.labels, "com.docker.compose.project")
+            let service = if c.service.is_empty() { c.name.clone() } else { c.service.clone() }
+            let self_target = c.name == "pulse" || c.service == "pulse"
+            upsert_target(mut out, UpdateTarget {
+                id: if self_target { "pulse" } else { c.name.clone() }
+                kind: if self_target { "pulse" } else { "stack" }
+                name: if self_target { "Pulse" } else { display_app_name(label_name(c.labels, ""), c.name, c.service, c.image) }
+                auto_update: false
+                image_ref: image_ref_without_digest(c.image)
+                current_digest: if store.cfg.mode == "live" { running_repo_digest(c.name, c.image) } else { normalize_digest(c.digest) }
+                remote_digest: ""
+                status: "idle"
+                deferred: false
+                self_target
+                service
+                project: if project.is_empty() { c.name.clone() } else { project.clone() }
+            })
+        }
+    }
+    for app in store.hosted {
+        let image = if app.image.trim().is_empty() { app.slug.clone() } else { app.image.clone() }
+        upsert_target(mut out, UpdateTarget {
+            id: app.slug.clone(), kind: "app", name: app.name.clone(), auto_update: false,
+            image_ref: image_ref_without_digest(image), current_digest: "", remote_digest: "",
+            status: "idle", deferred: false, self_target: false, service: "app", project: app.slug.clone()
+        })
+    }
+    out
+}
+
+priv fn refresh_current_digest(store: Store, move row: UpdateTarget) -> UpdateTarget needs { std.sys.Unix, std.sys.Net, std.sys.Process } {
+    if store.cfg.mode != "live" { return row }
+    let name = if row.self_target { "pulse" } else if row.kind == "app" { "pulse-app-${row.id}" } else { row.id.clone() }
+    let digest = running_repo_digest(name, row.image_ref)
+    if !digest.is_empty() { row.current_digest = digest }
+    row
+}
+
+priv fn resolve_remote(store: Store, image_ref: str) -> Result<str, str> needs { http.Client, std.sys.Env } {
+    if store.cfg.mode == "mock" || store.cfg.mode == "fixture" { return .Ok(fixture_remote_digest(image_ref)) }
+    registry_manifest_digest(image_ref)
+}
+
+priv fn history_push(mut store: Store, move row: UpdateHistory) {
+    store.update_history.push(move row)
+    if store.update_history.len() > 40 {
+        store.update_history = store.update_history.slice(store.update_history.len() - 40, store.update_history.len())
+    }
+}
+
+priv fn compose_file_for(store: Store, row: UpdateTarget) -> (str, str, str) {
+    if row.self_target || row.kind == "pulse" {
+        let path = store.cfg.core_compose.clone()
+        let dir = try { std.path.parent(path)? } catch { _ => "." }
+        return (path, dir, "pulse")
+    }
+    let stack = if row.project.is_empty() { row.id.clone() } else { row.project.clone() }
+    let dir = join2(store.cfg.stacks_dir, stack)
+    (join2(dir, "compose.yml"), dir, stack)
+}
+
+priv fn recreate_service(compose: str, project_dir: str, project: str, service: str) -> Result<(), str> needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command("docker")
+        std.sys.arg(mut cmd, "compose")
+        std.sys.arg(mut cmd, "-f")
+        std.sys.arg(mut cmd, compose)
+        std.sys.arg(mut cmd, "--project-directory")
+        std.sys.arg(mut cmd, project_dir)
+        std.sys.arg(mut cmd, "-p")
+        std.sys.arg(mut cmd, project)
+        std.sys.arg(mut cmd, "up")
+        std.sys.arg(mut cmd, "-d")
+        std.sys.arg(mut cmd, "--no-deps")
+        std.sys.arg(mut cmd, "--pull")
+        std.sys.arg(mut cmd, "never")
+        std.sys.arg(mut cmd, service)
+        let out = std.sys.Process.run_status(cmd)?
+        if out.status is .Code(code) && code != 0 { return .Err(command_error(out, "compose up failed")) }
+        .Ok(())
+    } catch { _ => .Err("docker compose failed") }
+}
+
+priv fn retag_digest(image_ref: str, digest: str) -> Result<(), str> needs { std.sys.Process } {
+    let d = normalize_digest(digest)
+    if d.is_empty() { return .Err("missing rollback digest") }
+    match docker_ok(["tag", d, image_ref_without_digest(image_ref)]) {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err(e)
+    }
+}
+
+priv fn launch_self_helper(store: Store, row: UpdateTarget, prev_digest: str) -> Result<(), str> needs { std.sys.Process } {
+    let image = docker_text(["inspect", "-f", "{{.Config.Image}}", "pulse"])
+    let helper_image = if image.is_empty() { row.image_ref.clone() } else { image }
+    let compose = store.cfg.core_compose.clone()
+    try {
+        let cmd = std.sys.command("docker")
+        std.sys.arg(mut cmd, "run")
+        std.sys.arg(mut cmd, "-d")
+        std.sys.arg(mut cmd, "--rm")
+        std.sys.arg(mut cmd, "--name")
+        std.sys.arg(mut cmd, "pulse-self-update-helper")
+        std.sys.arg(mut cmd, "-v")
+        std.sys.arg(mut cmd, "/var/run/docker.sock:/var/run/docker.sock")
+        std.sys.arg(mut cmd, "-v")
+        std.sys.arg(mut cmd, "$compose:$compose:ro")
+        std.sys.arg(mut cmd, helper_image)
+        std.sys.arg(mut cmd, "helper-update")
+        std.sys.arg(mut cmd, compose)
+        std.sys.arg(mut cmd, row.image_ref.clone())
+        std.sys.arg(mut cmd, prev_digest)
+        std.sys.arg(mut cmd, "${store.cfg.health_timeout_s}")
+        let out = std.sys.Process.run_status(cmd)?
+        if out.status is .Code(code) && code != 0 { return .Err(command_error(out, "failed to launch self-update helper")) }
+        .Ok(())
+    } catch { _ => .Err("failed to launch self-update helper") }
+}
+
+priv fn apply_update(mut store: Store, i: u64, manual: bool) -> UpdateActionReply needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+    let row = store.updates[i].clone()
+    let simulated = store.cfg.mode != "live"
+    if row.self_target && !store.cfg.self_update && !manual {
+        return UpdateActionReply { ok: true, id: row.id.clone(), result: "skipped", detail: "Pulse self-update is opt-in", simulated }
+    }
+    if row.self_target && !store.cfg.self_update && manual {
+        return UpdateActionReply { ok: false, id: row.id.clone(), result: "failed", detail: "set PULSE_SELF_UPDATE=true to update Pulse", simulated }
+    }
+    let remote = if row.remote_digest.is_empty() {
+        match resolve_remote(store, row.image_ref) {
+            .Ok(d) => d
+            .Err(e) => return UpdateActionReply { ok: false, id: row.id.clone(), result: "failed", detail: e, simulated }
+        }
+    } else { row.remote_digest.clone() }
+    if !digest_changed(row.current_digest, remote) {
+        store.updates[i].status = "current"
+        store.updates[i].remote_digest = remote.clone()
+        return UpdateActionReply { ok: true, id: row.id.clone(), result: "current", detail: "already up to date", simulated }
+    }
+    let quiet = quiet_hours_active(store.cfg.update_quiet_hours, updates_local_hhmm())
+    if quiet && !manual {
+        store.updates[i].deferred = true
+        store.updates[i].status = "deferred"
+        store.updates[i].remote_digest = remote.clone()
+        history_push(mut store, UpdateHistory {
+            at: updates_now(), id: row.id.clone(), name: row.name.clone(), image_ref: row.image_ref.clone(),
+            old_digest: row.current_digest.clone(), new_digest: remote.clone(), result: "deferred", detail: "quiet hours"
+        })
+        updates_persist(store)
+        return UpdateActionReply { ok: true, id: row.id.clone(), result: "deferred", detail: "quiet hours", simulated }
+    }
+    if simulated {
+        let unhealthy = row.image_ref.contains("fail-health")
+        if unhealthy {
+            store.updates[i].status = "rolled_back"
+            store.updates[i].deferred = false
+            history_push(mut store, UpdateHistory {
+                at: updates_now(), id: row.id.clone(), name: row.name.clone(), image_ref: row.image_ref.clone(),
+                old_digest: row.current_digest.clone(), new_digest: remote.clone(), result: "rolled_back", detail: "health check failed"
+            })
+            updates_persist(store)
+            ntfy_send(store.cfg, "Update failed, rolled back")
+            return UpdateActionReply { ok: false, id: row.id.clone(), result: "rolled_back", detail: "health check failed", simulated: true }
+        }
+        store.updates[i].current_digest = remote.clone()
+        store.updates[i].remote_digest = remote.clone()
+        store.updates[i].status = "updated"
+        store.updates[i].deferred = false
+        history_push(mut store, UpdateHistory {
+            at: updates_now(), id: row.id.clone(), name: row.name.clone(), image_ref: row.image_ref.clone(),
+            old_digest: row.current_digest.clone(), new_digest: remote.clone(), result: "updated", detail: "simulated"
+        })
+        updates_persist(store)
+        ntfy_send(store.cfg, "Updated ${row.name} to sha-${digest_short(remote)}")
+        return UpdateActionReply { ok: true, id: row.id.clone(), result: "updated", detail: "simulated", simulated: true }
+    }
+    if row.self_target {
+        match launch_self_helper(store, row, row.current_digest) {
+            .Ok(_) => {
+                store.updates[i].status = "updating"
+                history_push(mut store, UpdateHistory {
+                    at: updates_now(), id: row.id.clone(), name: row.name.clone(), image_ref: row.image_ref.clone(),
+                    old_digest: row.current_digest.clone(), new_digest: remote.clone(), result: "started", detail: "self-update helper launched"
+                })
+                updates_persist(store)
+                return UpdateActionReply { ok: true, id: row.id.clone(), result: "started", detail: "self-update helper launched", simulated: false }
+            }
+            .Err(e) => return UpdateActionReply { ok: false, id: row.id.clone(), result: "failed", detail: e, simulated: false }
+        }
+    }
+    try {
+        let out = docker_pull(row.image_ref)?
+        if out.status is .Code(code) && code != 0 {
+            return UpdateActionReply { ok: false, id: row.id.clone(), result: "failed", detail: command_error(out, "docker pull failed"), simulated: false }
+        }
+    } catch { _ => return UpdateActionReply { ok: false, id: row.id.clone(), result: "failed", detail: "docker pull failed", simulated: false } }
+    let loc = compose_file_for(store, row)
+    let service = if row.kind == "app" { "app" } else if !row.service.is_empty() { row.service.clone() } else { row.id.clone() }
+    let container = if row.kind == "app" { "pulse-app-${row.id}" } else { row.id.clone() }
+    match recreate_service(loc.0, loc.1, loc.2, service) {
+        .Ok(_) => ()
+        .Err(e) => return UpdateActionReply { ok: false, id: row.id.clone(), result: "failed", detail: e, simulated: false }
+    }
+    let healthy = wait_container_health(container, store.cfg.health_timeout_s)
+    if update_should_rollback(healthy) {
+        let _ = retag_digest(row.image_ref, row.current_digest)
+        let _ = recreate_service(loc.0, loc.1, loc.2, service)
+        store.updates[i].status = "rolled_back"
+        history_push(mut store, UpdateHistory {
+            at: updates_now(), id: row.id.clone(), name: row.name.clone(), image_ref: row.image_ref.clone(),
+            old_digest: row.current_digest.clone(), new_digest: remote.clone(), result: "rolled_back", detail: "health check failed"
+        })
+        updates_persist(store)
+        ntfy_send(store.cfg, "Update failed, rolled back")
+        return UpdateActionReply { ok: false, id: row.id.clone(), result: "rolled_back", detail: "health check failed", simulated: false }
+    }
+    store.updates[i].current_digest = remote.clone()
+    store.updates[i].remote_digest = remote.clone()
+    store.updates[i].status = "updated"
+    store.updates[i].deferred = false
+    history_push(mut store, UpdateHistory {
+        at: updates_now(), id: row.id.clone(), name: row.name.clone(), image_ref: row.image_ref.clone(),
+        old_digest: row.current_digest.clone(), new_digest: remote.clone(), result: "updated", detail: ""
+    })
+    updates_persist(store)
+    ntfy_send(store.cfg, "Updated ${row.name} to sha-${digest_short(remote)}")
+    note(mut store, "update", "updated ${row.name}")
+    UpdateActionReply { ok: true, id: row.id.clone(), result: "updated", detail: "", simulated: false }
+}
+
+pub fn Store.updates_reply(mut store: Store) -> UpdatesReply needs { std.sys.Unix, std.sys.Net, std.sys.Process } {
+    store.updates = discover_targets(store)
+    let quiet = quiet_hours_active(store.cfg.update_quiet_hours, updates_local_hhmm())
+    UpdatesReply {
+        targets: store.updates.clone()
+        history: store.update_history.clone()
+        interval: store.cfg.update_interval.clone()
+        quiet_hours: store.cfg.update_quiet_hours.clone()
+        quiet_now: quiet
+        self_update: store.cfg.self_update
+        last_check: store.update_last_check.clone()
+    }
+}
+
+pub fn Store.updates_put(mut store: Store, id: str, body: UpdateWrite) -> Result<UpdatesReply, str> needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Fs } {
+    store.updates = discover_targets(store)
+    let .Some(i) = find_update(store.updates, id) else { return .Err("update target not found") }
+    store.updates[i].auto_update = body.auto_update
+    if !body.image_ref.trim().is_empty() { store.updates[i].image_ref = body.image_ref.trim() }
+    updates_persist(store)
+    .Ok(store.updates_reply())
+}
+
+pub fn Store.updates_check(mut store: Store) -> Result<UpdatesReply, str> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net } {
+    store.updates = discover_targets(store)
+    let i: u64 = 0
+    while i < store.updates.len() {
+        let row = refresh_current_digest(store, store.updates[i].clone())
+        match resolve_remote(store, row.image_ref) {
+            .Ok(remote) => {
+                row.remote_digest = remote.clone()
+                row.status = if digest_changed(row.current_digest, remote) { "available" } else { "current" }
+                row.deferred = false
+                store.updates[i] = row
+            }
+            .Err(e) => {
+                row.status = "error"
+                store.updates[i] = row
+                note(mut store, "update", e)
+            }
+        }
+        i += 1
+    }
+    store.update_last_check = updates_now()
+    updates_persist(store)
+    .Ok(store.updates_reply())
+}
+
+pub fn Store.updates_apply(mut store: Store, id: str, manual: bool) -> Result<UpdateActionReply, str> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+    store.updates = discover_targets(store)
+    let .Some(i) = find_update(store.updates, id) else { return .Err("update target not found") }
+    .Ok(apply_update(mut store, i, manual))
+}
+
+pub fn Store.updates_tick(mut store: Store) needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net } {
+    if store.cfg.readonly { return }
+    let now = std.sys.Clock.now()
+    let interval_ns = parse_update_interval_s(store.cfg.update_interval) * 1000000000
+    if store.update_last_tick_ns != 0 && now >= store.update_last_tick_ns && (now - store.update_last_tick_ns) < interval_ns { return }
+    store.update_last_tick_ns = now
+    match store.updates_check() {
+        .Ok(_) => ()
+        .Err(_) => return
+    }
+    let ids: Vec<str> = []
+    for row in store.updates {
+        if row.auto_update && row.status == "available" { ids.push(row.id.clone()) }
+        if row.auto_update && row.deferred { ids.push(row.id.clone()) }
+    }
+    for id in ids {
+        let _ = store.updates_apply(id, false)
+    }
+}
+
+pub fn updates_helper_main(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if args.len() < 4 {
+        std.sys.Stdio.eprintln("usage: pulse helper-update COMPOSE IMAGE_REF PREV_DIGEST TIMEOUT_S")
+        return 2
+    }
+    let compose = args[1].clone()
+    let image_ref = args[2].clone()
+    let prev = args[3].clone()
+    let timeout_s = if args.len() > 4 { parse_u64_or(args[4], 60) } else { 60 }
+    let dir = try { std.path.parent(compose)? } catch { _ => "." }
+    try {
+        let pull = docker_pull(image_ref)?
+        if pull.status is .Code(code) && code != 0 {
+            std.sys.Stdio.eprintln("helper pull failed")
+            return 1
+        }
+    } catch { _ => return 1 }
+    match recreate_service(compose, dir, "pulse", "pulse") {
+        .Ok(_) => ()
+        .Err(_) => {
+            std.sys.Stdio.eprintln("helper recreate failed")
+            return 1
+        }
+    }
+    if wait_container_health("pulse", timeout_s) { return 0 }
+    let _ = retag_digest(image_ref, prev)
+    match recreate_service(compose, dir, "pulse", "pulse") {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+    std.sys.Stdio.eprintln("helper rolled back pulse")
+    1
+}

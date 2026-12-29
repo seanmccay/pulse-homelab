@@ -83,6 +83,10 @@ enum Msg {
     HideCred { id: str }
     CopyCred { ix: u64 }
     CopyFile { kind: str }
+    UpdateToggle { id: str }
+    UpdateRef { id: str, text: str }
+    UpdateCheck
+    UpdateNow { id: str }
 }
 
 struct Model {
@@ -193,6 +197,9 @@ struct Model {
     new_hport: str = ""
     new_health: str = "/health"
     new_mount: str = "/data"
+    updates: str = ""
+    update_edit_id: str = ""
+    update_edit_ref: str = ""
 }
 
 priv fn jstr(c: std.json.Cursor, key: str) -> str {
@@ -1632,6 +1639,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
             nav_btn(mut v, "nav-stacks", "nav-stacks", "Stacks", s.tab == 2, theme, 2)
             nav_btn(mut v, "nav-catalog", "nav-catalog", "Catalog", s.tab == 3, theme, 3)
             nav_btn(mut v, "nav-vpn", "nav-vpn", "VPN & Network", s.tab == 4, theme, 4)
+            nav_btn(mut v, "nav-updates", "nav-updates", "Updates", s.tab == 5, theme, 5)
             v.spacer("grow", .Fill, .Fill)
             hairline_h(mut v, "host-rule")
             draw_host(s, mut v, theme)
@@ -1654,10 +1662,16 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
                 v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
                     draw_catalog(s, mut v, theme)
                 }
-            } else {
+            } else if s.tab == 4 {
                 v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
                     v.scroll("vpn-scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
                         draw_vpn(s, mut v, theme)
+                    }
+                }
+            } else {
+                v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                    v.scroll("upd-scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                        draw_updates(s, mut v, theme)
                     }
                 }
             }
@@ -3034,6 +3048,74 @@ priv fn vpn_secret_field(s: Model, mut v: ui.View<Msg>, key: str, field: str, la
     }
 }
 
+priv fn update_digest_label(raw: str) -> str {
+    let t = raw.trim()
+    if t.is_empty() { return "—" }
+    if t.starts_with("sha256:") && t.len() > 19 { return t[7..19].clone() }
+    if t.len() > 12 { t[0..12].clone() } else { t.clone() }
+}
+
+priv fn draw_updates(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let locked = locked_of(s)
+    let quiet = jbool(cursor_of(s.updates), "quiet_now")
+    let self_on = jbool(cursor_of(s.updates), "self_update")
+    let interval = jstr(cursor_of(s.updates), "interval")
+    let last = jstr(cursor_of(s.updates), "last_check")
+    draw_section(mut v, "upd", "Updates", "Track a registry tag, compare digests, and recreate only the changed service.") { mut v =>
+        v.row("upd-tools", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            pulse_btn(mut v, "upd-check", "Check now", "refresh", "secondary", false, 32.0, Msg.UpdateCheck)
+            mute_txt(mut v, "upd-int", if interval.is_empty() { "Poll every 5m" } else { "Poll every $interval" })
+            if quiet { chip(mut v, "upd-quiet", "Quiet hours", .Accent) }
+            if self_on { chip(mut v, "upd-self", "Self-update on", .Accent) } else { chip(mut v, "upd-self", "Self-update off", .Neutral) }
+        }
+        if !last.is_empty() { mute_txt(mut v, "upd-last", "Last check $last") }
+        try {
+            if cursor_of(s.updates).get_field("targets")? is .Some(list) {
+                let cur = list
+                let i: u64 = 0
+                while cur.next_elem()? is .Some(el) {
+                    let id = jstr(el, "id")
+                    let name = jstr(el, "name")
+                    let status = jstr(el, "status")
+                    let image_ref = if s.update_edit_id == id && !s.update_edit_ref.is_empty() { s.update_edit_ref.clone() } else { jstr(el, "image_ref") }
+                    let current = update_digest_label(jstr(el, "current_digest"))
+                    let remote = update_digest_label(jstr(el, "remote_digest"))
+                    let auto_on = jbool(el, "auto_update")
+                    v.col("upd-row$i", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                        v.row("upd-h$i", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            txt(mut v, "upd-n$i", if name.is_empty() { id.clone() } else { name.clone() })
+                            chip(mut v, "upd-st$i", if status.is_empty() { "idle" } else { status.clone() }, if status == "available" || status == "updated" { .Accent } else { .Neutral })
+                            pulse_btn(mut v, "upd-auto$i", if auto_on { "Auto on" } else { "Auto off" }, "refresh", if auto_on { "primary" } else { "secondary" }, locked, 32.0, .UpdateToggle { id: id.clone() })
+                            pulse_btn(mut v, "upd-go$i", "Update now", "play", "primary", locked, 32.0, .UpdateNow { id: id.clone() })
+                        }
+                        mute_txt(mut v, "upd-d$i", "Running $current · remote $remote")
+                        v.field("upd-ref$i", "Image ref", image_ref, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .UpdateRef { id: id.clone(), text: move text } })
+                    }
+                    i += 1
+                }
+            }
+        } catch { _ => mute_txt(mut v, "upd-empty", "No update targets yet.") }
+    }
+    draw_section(mut v, "upd-hist", "History", "Recent digest changes, deferred quiet-hour checks, and rollbacks.") { mut v =>
+        try {
+            if cursor_of(s.updates).get_field("history")? is .Some(list) {
+                let cur = list
+                let i: u64 = 0
+                let any = false
+                while cur.next_elem()? is .Some(el) {
+                    any = true
+                    let line = "${jstr(el, "at")}  ${jstr(el, "name")}  ${jstr(el, "result")}  ${update_digest_label(jstr(el, "old_digest"))} → ${update_digest_label(jstr(el, "new_digest"))}"
+                    mute_txt(mut v, "upd-hi$i", line)
+                    i += 1
+                }
+                if !any { mute_txt(mut v, "upd-hnone", "No updates recorded yet.") }
+            } else {
+                mute_txt(mut v, "upd-hnone", "No updates recorded yet.")
+            }
+        } catch { _ => mute_txt(mut v, "upd-hnone", "No updates recorded yet.") }
+    }
+}
+
 priv fn draw_credentials(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
     draw_section(mut v, "creds", "Credentials", "Masked by default. Reveal to inspect, Copy to grab.") { mut v =>
         try {
@@ -3540,6 +3622,18 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .CopyCred(ix) => s.pending = "copycred:$ix"
         .CopyFile(kind) => s.pending = "copyfile:$kind"
+        .UpdateToggle { id } => {
+            if !locked_of(s) { s.pending = "update-toggle:$id" }
+        }
+        .UpdateRef { id, text } => {
+            s.update_edit_id = id.clone()
+            s.update_edit_ref = text.clone()
+            if !locked_of(s) { s.pending = "update-ref:$id:$text" }
+        }
+        .UpdateCheck => s.pending = "update-check"
+        .UpdateNow { id } => {
+            if !locked_of(s) { s.pending = "update-now:$id" }
+        }
     }
     move cmds
 }
