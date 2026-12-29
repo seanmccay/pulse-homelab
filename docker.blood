@@ -256,8 +256,22 @@ pub fn prefer_container_lifecycle(action: str, container_n: u64) -> bool {
     action != "pull" && container_n > 0
 }
 
-pub fn compose_run(stack_dir: str, project: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn compose_child_env() -> Vec<str> needs { std.sys.Env } {
+    let path = std.sys.Env.var("PATH") ?? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    let home = std.sys.Env.var("HOME") ?? "/root"
+    let out: Vec<str> = ["PATH=$path", "HOME=$home"]
+    let docker_host = std.sys.Env.var("DOCKER_HOST") ?? ""
+    if !docker_host.trim().is_empty() { out.push("DOCKER_HOST=${docker_host.trim()}") }
+    out
+}
+
+pub fn apply_compose_env(mut cmd: std.sys.Command) needs { std.sys.Env } {
+    cmd.env = .Some(compose_child_env())
+}
+
+pub fn compose_run(stack_dir: str, project: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     let cmd = std.sys.command("docker")
+    apply_compose_env(mut cmd)
     std.sys.arg(mut cmd, "compose")
     std.sys.arg(mut cmd, "-f")
     std.sys.arg(mut cmd, join2(stack_dir, "compose.yml"))

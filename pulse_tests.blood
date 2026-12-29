@@ -230,7 +230,7 @@ test "catalog batch install reports per-module results" {
         ntfy_topic: ""
         health_timeout_s: 60
     }
-    let store = Store { cfg, mock: mock_seed(), live: [], events: [], seq: 0, vpn_env: "", hosted: [], service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0, updates: [], update_history: [], update_last_check: "", update_last_tick_ns: 0 }
+    let store = Store { cfg, mock: mock_seed(), live: [], events: [], seq: 0, vpn_env: "", hosted: [], service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0, updates: [], update_history: [], update_last_check: "", update_last_tick_ns: 0, registry_tokens: [], registry_pause_until_ns: 0 }
     let reply = store.install_batch(InstallBatchWrite { ids: ["plex", "navidrome", "jellyfin"], vpn: false })
     assert reply.installed.contains("plex")
     assert reply.installed.contains("navidrome")
@@ -986,6 +986,41 @@ test "registry auth helpers parse bearer challenge and token json" {
     assert parse_token_json("{\"access_token\":\"xyz\"}") == "xyz"
     assert parse_update_interval_s("5m") == 300
     assert parse_update_interval_s("30s") == 30
+}
+
+test "compose child env excludes Pulse stack overrides" {
+    provide { std.sys.Host } {
+        let env = compose_child_env()
+        let joined = std.text.join(env, "\n")
+        assert joined.contains("PATH=")
+        assert joined.contains("HOME=")
+        assert !joined.contains("MEDIA_ROOT=")
+        assert !joined.contains("PULSE_")
+        assert !joined.contains("BASE_DOMAIN=")
+        for row in env {
+            assert row.starts_with("PATH=") || row.starts_with("HOME=") || row.starts_with("DOCKER_HOST=")
+        }
+    }
+}
+
+test "compose digest rewrite touches only the service image line" {
+    let src = "services:\n  jellyfin:\n    image: jellyfin/jellyfin:12.4@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # keep\n    restart: unless-stopped\n  other:\n    image: redis:7@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+    let next = match rewrite_compose_image_digest(src, "jellyfin", "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc") {
+        .Ok(v) => v
+        .Err(_) => ""
+    }
+    assert next.contains("image: jellyfin/jellyfin:12.4@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc # keep")
+    assert next.contains("image: redis:7@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    assert !next.contains("jellyfin/jellyfin:12.4@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+}
+
+test "registry rate limit status is distinct from a hard error" {
+    assert registry_rate_limited(429)
+    assert !registry_rate_limited(401)
+    assert parse_token_expires_in("{\"token\":\"abc\",\"expires_in\":120}") == 120
+    assert parse_token_expires_in("{\"token\":\"abc\"}") == 60
+    assert parse_retry_after_s("7") == 7
+    assert parse_retry_after_s("") == 0
 }
 
 test "fixture check marks jellyfin update available" {

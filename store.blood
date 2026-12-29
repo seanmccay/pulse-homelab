@@ -10,7 +10,8 @@ pub fn Store.open() -> Store needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
     Store {
         cfg, mock, live, events: [], seq: 0, vpn_env, hosted,
         service_stats: ServiceStatsReply {}, service_stats_ready: false, service_stats_at_ns: 0,
-        updates: loaded.targets, update_history: loaded.history, update_last_check: loaded.last_check, update_last_tick_ns: 0
+        updates: loaded.targets, update_history: loaded.history, update_last_check: loaded.last_check, update_last_tick_ns: 0,
+        registry_tokens: [], registry_pause_until_ns: 0
     }
 }
 
@@ -458,7 +459,7 @@ priv fn command_error(out: std.sys.Output, fallback: str) -> str {
     fallback.clone()
 }
 
-pub fn Store.action(mut store: Store, id: str, action: str) -> Result<ActionReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net } {
+pub fn Store.action(mut store: Store, id: str, action: str) -> Result<ActionReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net } {
     if !valid_action(action) { return .Err("action must be start, stop, restart, or pull") }
     if store.cfg.mode == "mock" {
         if id == "filebrowser" && action == "restart" {
@@ -529,7 +530,7 @@ pub fn Store.catalog(store: Store, category: str, q: str) -> CatalogReply needs 
     CatalogReply { apps: catalog_filter(load_catalog(store.cfg.catalog_dir), category, q) }
 }
 
-pub fn Store.install(mut store: Store, id: str, body: InstallWrite) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process } {
+pub fn Store.install(mut store: Store, id: str, body: InstallWrite) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let apps = load_catalog(store.cfg.catalog_dir)
     let found = apps.filter { a => a.id == id }
     if found.is_empty() { return .Err("catalog app not found") }
@@ -608,7 +609,7 @@ priv fn catalog_fixture_installed(live: Vec<LiveContainer>, id: str) -> bool {
     fixture_find(live, "sb-$id") is .Some(_)
 }
 
-pub fn Store.install_batch(mut store: Store, body: InstallBatchWrite) -> InstallBatchReply needs { std.sys.Fs, std.sys.Process } {
+pub fn Store.install_batch(mut store: Store, body: InstallBatchWrite) -> InstallBatchReply needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let installed: Vec<str> = []
     let failed: Vec<InstallBatchItem> = []
     for id in body.ids {
@@ -622,7 +623,7 @@ pub fn Store.install_batch(mut store: Store, body: InstallBatchWrite) -> Install
     InstallBatchReply { ok: failed.is_empty() && !installed.is_empty(), installed, failed }
 }
 
-pub fn Store.remove(mut store: Store, id: str) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process } {
+pub fn Store.remove(mut store: Store, id: str) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if store.cfg.mode == "mock" {
         let .Some(i) = mock_find(store.mock, id) else { return .Err("stack not found") }
         store.mock = drop_at(store.mock, i)
@@ -805,7 +806,7 @@ pub fn Store.vpn_secrets(store: Store) -> VpnSecretsReply needs { std.sys.Fs, st
     }
 }
 
-pub fn Store.vpn_config_put(mut store: Store, body: VpnConfigWrite) -> Result<VpnConfigReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net } {
+pub fn Store.vpn_config_put(mut store: Store, body: VpnConfigWrite) -> Result<VpnConfigReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net } {
     let next = apply_vpn_config(store.vpn_env_text(), body)
     if store.cfg.mode == "mock" || store.cfg.mode == "fixture" {
         store.vpn_env = next.clone()
@@ -831,7 +832,7 @@ pub fn Store.vpn_config_put(mut store: Store, body: VpnConfigWrite) -> Result<Vp
     .Ok(store.vpn_config())
 }
 
-pub fn Store.vpn_restart(mut store: Store) -> Result<VpnRestartReply, str> needs { std.sys.Fs, std.sys.Process } {
+pub fn Store.vpn_restart(mut store: Store) -> Result<VpnRestartReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if store.cfg.mode == "mock" || store.cfg.mode == "fixture" {
         note(mut store, "vpn", "restarted Gluetun")
         return .Ok(VpnRestartReply { ok: true, simulated: true, detail: "Gluetun restart simulated" })
@@ -840,6 +841,7 @@ pub fn Store.vpn_restart(mut store: Store) -> Result<VpnRestartReply, str> needs
         if file_exists(store.cfg.core_compose) {
             let root = std.path.parent(store.cfg.core_compose) ?? "."
             let cmd = std.sys.command("docker")
+            apply_compose_env(mut cmd)
             std.sys.arg(mut cmd, "compose")
             std.sys.arg(mut cmd, "-f")
             std.sys.arg(mut cmd, store.cfg.core_compose)
@@ -947,7 +949,7 @@ priv fn mock_set_service_vpn(mut stacks: Vec<MockStack>, id: str, service: str, 
     .Ok(stacks[i].state.clone())
 }
 
-pub fn Store.service_vpn_put(mut store: Store, id: str, body: ServiceVpnWrite) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net } {
+pub fn Store.service_vpn_put(mut store: Store, id: str, body: ServiceVpnWrite) -> Result<OkReply, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net } {
     if !body.confirm { return .Err("confirm the VPN routing change before applying it") }
     let service = body.service.trim()
     if service.is_empty() { return .Err("service name is empty") }

@@ -536,6 +536,14 @@ pub struct Store {
     pub update_history: Vec<UpdateHistory>
     pub update_last_check: str
     pub update_last_tick_ns: u64
+    pub registry_tokens: Vec<RegistryToken>
+    pub registry_pause_until_ns: u64
+}
+
+pub struct RegistryToken {
+    pub scope: str
+    pub token: str
+    pub expires_at_ns: u64
 }
 
 @derive(std.Json)
