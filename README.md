@@ -102,7 +102,7 @@ The image carries OCI `source` and `revision` labels. Pull it instead of buildin
       - /srv/homelab/data/apps:/data/apps
 ```
 
-Keep `PULSE_CORE_COMPOSE` pointing at the live compose file so a self-update helper can run `docker compose -f <live compose> up -d --no-deps pulse`. Mount the Pulse stack directory read-write for stack compose files only if it is not already writable: `compose.live.yml` and `compose.core.yml` already mount `/srv/homelab/stacks` without `:ro`. The helper mounts the directory that contains the live Pulse compose file read-only so `.env` is visible. The image includes `tzdata`, so a host `/usr/share/zoneinfo` mount is optional. The image starts Pulse under `tini`, so health-check processes are reaped. Do not also set `init: true` in compose, because Docker's init would sit in front of `tini`.
+Keep `PULSE_CORE_COMPOSE` pointing at the live compose file so a self-update helper can run `docker compose -f <live compose> up -d --no-deps pulse`. Mount the Pulse stack directory read-write for stack compose files only if it is not already writable: `compose.live.yml` and `compose.core.yml` already mount `/srv/homelab/stacks` without `:ro`. The helper mounts the directory that contains the live Pulse compose file read-write so a failed health check can rewrite the previous digest. Helper failures are written to `$PULSE_APPS_DIR/self-update-helper.log`. The image includes `tzdata`, so a host `/usr/share/zoneinfo` mount is optional. The image starts Pulse under `tini`, so health-check processes are reaped. Do not also set `init: true` in compose, because Docker's init would sit in front of `tini`.
 
 ## Auto-update
 

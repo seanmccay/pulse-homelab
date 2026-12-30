@@ -1104,6 +1104,23 @@ test "health stays fast while a slow update check runs" {
     }
 }
 
+test "self-update helper runs pulse under tini and mounts compose writable" {
+    let args = self_helper_docker_args("ghcr.io/seanmccay/pulse-homelab:main", "/srv/homelab/compose.core.yml", "/srv/homelab", "ghcr.io/seanmccay/pulse-homelab:main", "sha256:abc", 60, "/data/apps", true)
+    let image_at: u64 = 0
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "ghcr.io/seanmccay/pulse-homelab:main" && image_at == 0 { image_at = i }
+        i += 1
+    }
+    assert image_at > 0
+    assert args[image_at + 1] == "pulse"
+    assert args[image_at + 2] == "helper-update"
+    assert args.contains("/srv/homelab:/srv/homelab:rw")
+    assert !args.contains("/srv/homelab:/srv/homelab:ro")
+    assert args.contains("/data/apps:/data/apps")
+    assert !args.contains("--rm")
+}
+
 test "fixture check marks jellyfin update available" {
     provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         let cfg = Config.load()
