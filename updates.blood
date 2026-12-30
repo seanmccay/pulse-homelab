@@ -796,36 +796,68 @@ priv fn retag_digest(image_ref: str, digest: str) -> Result<(), str> needs { std
     }
 }
 
-priv fn launch_self_helper(store: Store, row: UpdateTarget, prev_digest: str) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+priv fn helper_log_path(apps_dir: str) -> str {
+    join2(apps_dir, "self-update-helper.log")
+}
+
+priv fn write_helper_log(apps_dir: str, text: str) needs { std.sys.Fs } {
+    try {
+        ensure_dir(apps_dir)?
+        atomic_write_text(helper_log_path(apps_dir), text)?
+    } catch { _ => () }
+}
+
+pub fn self_helper_docker_args(helper_image: str, compose: str, compose_dir: str, image_ref: str, prev_digest: str, timeout_s: u64, apps_dir: str, zoneinfo: bool) -> Vec<str> {
+    let args: Vec<str> = [
+        "run", "-d", "--name", "pulse-self-update-helper", "--network", "pulse",
+        "-v", "/var/run/docker.sock:/var/run/docker.sock",
+        "-v", "$compose_dir:$compose_dir:rw",
+        "-v", "$apps_dir:$apps_dir"
+    ]
+    if zoneinfo {
+        args.push("-v")
+        args.push("/usr/share/zoneinfo:/usr/share/zoneinfo:ro")
+    }
+    args.push(helper_image.clone())
+    args.push("pulse")
+    args.push("helper-update")
+    args.push(compose.clone())
+    args.push(image_ref.clone())
+    args.push(prev_digest.clone())
+    args.push("$timeout_s")
+    args
+}
+
+priv fn launch_self_helper(store: Store, row: UpdateTarget, prev_digest: str) -> Result<(), str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let image = docker_text(["inspect", "-f", "{{.Config.Image}}", "pulse"])
     let helper_image = if image.is_empty() { row.image_ref.clone() } else { image }
     let compose = store.cfg.core_compose.clone()
     let compose_dir = try { std.path.parent(compose)? } catch { _ => "." }
+    let _ = docker_ok(["rm", "-f", "pulse-self-update-helper"])
+    let args = self_helper_docker_args(helper_image, compose, compose_dir, row.image_ref.clone(), prev_digest, store.cfg.health_timeout_s, store.cfg.apps_dir.clone(), file_exists("/usr/share/zoneinfo"))
     try {
         let cmd = std.sys.command("docker")
-        std.sys.arg(mut cmd, "run")
-        std.sys.arg(mut cmd, "-d")
-        std.sys.arg(mut cmd, "--rm")
-        std.sys.arg(mut cmd, "--name")
-        std.sys.arg(mut cmd, "pulse-self-update-helper")
-        std.sys.arg(mut cmd, "--network")
-        std.sys.arg(mut cmd, "pulse")
-        std.sys.arg(mut cmd, "-v")
-        std.sys.arg(mut cmd, "/var/run/docker.sock:/var/run/docker.sock")
-        std.sys.arg(mut cmd, "-v")
-        std.sys.arg(mut cmd, "$compose_dir:$compose_dir:ro")
-        if file_exists("/usr/share/zoneinfo") {
-            std.sys.arg(mut cmd, "-v")
-            std.sys.arg(mut cmd, "/usr/share/zoneinfo:/usr/share/zoneinfo:ro")
-        }
-        std.sys.arg(mut cmd, helper_image)
-        std.sys.arg(mut cmd, "helper-update")
-        std.sys.arg(mut cmd, compose)
-        std.sys.arg(mut cmd, row.image_ref.clone())
-        std.sys.arg(mut cmd, prev_digest)
-        std.sys.arg(mut cmd, "${store.cfg.health_timeout_s}")
+        for a in args { std.sys.arg(mut cmd, a) }
         let out = std.sys.Process.run_status(cmd)?
-        if out.status is .Code(code) && code != 0 { return .Err(command_error(out, "failed to launch self-update helper")) }
+        if out.status is .Code(code) && code != 0 {
+            let detail = command_error(out, "failed to launch self-update helper")
+            write_helper_log(store.cfg.apps_dir, detail)
+            return .Err(detail)
+        }
+        std.time.sleep(std.time.millis(1000))
+        let state = docker_text(["inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", "pulse-self-update-helper"])
+        let logs = docker_text(["logs", "pulse-self-update-helper"])
+        if !logs.trim().is_empty() { write_helper_log(store.cfg.apps_dir, logs) }
+        if state.starts_with("exited") {
+            let detail = if logs.trim().is_empty() { "self-update helper exited: $state" } else { logs.trim() }
+            write_helper_log(store.cfg.apps_dir, detail)
+            return .Err(detail)
+        }
+        if state.is_empty() {
+            let detail = "self-update helper disappeared after launch"
+            write_helper_log(store.cfg.apps_dir, detail)
+            return .Err(detail)
+        }
         .Ok(())
     } catch { _ => .Err("failed to launch self-update helper") }
 }
@@ -1295,9 +1327,15 @@ pub fn updates_tick_shared(store: std.sync.Shared<std.sync.Mutex<Store>>) needs 
 }
 
 
+priv fn helper_note(msg: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    std.sys.Stdio.eprintln(msg)
+    let cfg = Config.load()
+    write_helper_log(cfg.apps_dir, msg)
+}
+
 pub fn updates_helper_main(args: Vec<str>) -> u8 needs { std.sys.Host, http.Client } {
     if args.len() < 4 {
-        std.sys.Stdio.eprintln("usage: pulse helper-update COMPOSE IMAGE_REF PREV_DIGEST TIMEOUT_S")
+        helper_note("usage: pulse helper-update COMPOSE IMAGE_REF PREV_DIGEST TIMEOUT_S")
         return 2
     }
     let compose = args[1].clone()
@@ -1308,25 +1346,33 @@ pub fn updates_helper_main(args: Vec<str>) -> u8 needs { std.sys.Host, http.Clie
     try {
         let pull = docker_pull(image_ref)?
         if pull.status is .Code(code) && code != 0 {
-            std.sys.Stdio.eprintln("helper pull failed")
+            helper_note("helper pull failed")
             return 1
         }
-    } catch { _ => return 1 }
+    } catch {
+        _ => {
+            helper_note("helper pull failed")
+            return 1
+        }
+    }
     match recreate_service(compose, dir, "pulse", "pulse") {
         .Ok(_) => ()
-        .Err(_) => {
-            std.sys.Stdio.eprintln("helper recreate failed")
+        .Err(e) => {
+            helper_note("helper recreate failed: $e")
             return 1
         }
     }
     if wait_pulse_http_health(timeout_s) { return 0 }
-    let _ = write_compose_digest(compose, "pulse", prev)
+    match write_compose_digest(compose, "pulse", prev) {
+        .Ok(_) => ()
+        .Err(e) => helper_note("helper rollback compose rewrite failed: $e")
+    }
     let _ = retag_digest(image_ref, prev)
     match recreate_service(compose, dir, "pulse", "pulse") {
         .Ok(_) => ()
         .Err(_) => ()
     }
-    std.sys.Stdio.eprintln("helper rolled back pulse")
+    helper_note("helper rolled back pulse")
     1
 }
 
