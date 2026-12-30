@@ -26,6 +26,8 @@ def health() -> tuple[int, str]:
             return res.status, res.read().decode()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode()
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 0, ""
 
 
 def worker_pid() -> int:
@@ -46,10 +48,12 @@ def worker_pid() -> int:
     return pid if "worker" in text else 0
 
 
-def wait_until(pred, timeout: float, label: str):
+def wait_until(pred, timeout: float, label: str, proc: subprocess.Popen | None = None):
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise SystemExit(f"pulse exited with {proc.returncode} while waiting for {label}")
         last = pred()
         if last:
             return last
@@ -89,8 +93,8 @@ def main() -> int:
     proc = subprocess.Popen([str(pulse)], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
     report: dict = {"stale_after": STALE_AFTER}
     try:
-        wait_until(lambda: health()[0] == 200, 8, "initial /health")
-        first = wait_until(worker_pid, 5, "initial worker pid")
+        wait_until(lambda: health()[0] == 200, 8, "initial /health", proc)
+        first = wait_until(worker_pid, 5, "initial worker pid", proc)
         report["first_pid"] = first
         killed = kill_worker()
         report["killed_pid"] = killed
@@ -100,7 +104,7 @@ def main() -> int:
         report["respawn_s"] = round(time.time() - started, 2)
         if report["respawn_s"] > 5:
             raise SystemExit(f"worker respawn took {report['respawn_s']}s")
-        wait_until(lambda: health()[0] == 200, 5, "/health after respawn")
+        wait_until(lambda: health()[0] == 200, 5, "/health after respawn", proc)
 
         hold_until = time.time() + STALE_AFTER + 1.5
         while time.time() < hold_until:
@@ -116,13 +120,19 @@ def main() -> int:
             raise SystemExit(f"/health stayed {stale_status} while worker was held down: {stale_body}")
 
         recovered_at = time.time()
-        wait_until(lambda: worker_pid(), 6, "worker recovery")
-        wait_until(lambda: health()[0] == 200, 6, "/health recovery")
+        wait_until(lambda: worker_pid(), 6, "worker recovery", proc)
+        wait_until(lambda: health()[0] == 200, 6, "/health recovery", proc)
         report["recover_s"] = round(time.time() - recovered_at, 2)
         report["final_status"] = health()[0]
         report["pass"] = True
         print(json.dumps(report), flush=True)
         return 0
+    except SystemExit:
+        log.flush()
+        detail = Path("/tmp/pulse-worker-supervise.log").read_text(encoding="utf-8", errors="replace")[-2000:]
+        if detail.strip():
+            print(detail, file=sys.stderr, flush=True)
+        raise
     finally:
         pid = worker_pid()
         if pid:
