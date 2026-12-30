@@ -569,6 +569,8 @@ pub struct UpdateTarget {
     pub self_target: bool = false
     pub service: str = ""
     pub project: str = ""
+    pub error: str = ""
+    pub http_status: u64 = 0
 }
 
 @derive(std.Json)

@@ -1067,7 +1067,7 @@ test "health stays fast while a slow update check runs" {
             let readonly = opened.cfg.readonly
             let store = std.sync.Shared.new_mutex<Store>(move opened)
             let stop = std.sync.Shared.new_mutex<bool>(false)
-            provide { App.Pulse(store, mode, readonly) } {
+            provide { App.Pulse(store, mode, readonly, "/tmp/pulse-health-lock-test", wall_s()) } {
                 scope {
                     let server = fork {
                         let halt = stop.share()
@@ -1113,5 +1113,207 @@ test "fixture check marks jellyfin update available" {
         assert loaded.targets.len() >= 1
         assert loaded.targets[0].id == "sb-jellyfin" || loaded.targets[0].name == "Jellyfin"
         assert digest_changed(loaded.targets[0].current_digest, fixture_remote_digest(loaded.targets[0].image_ref))
+    }
+}
+
+test "stale heartbeat is unhealthy only after the threshold" {
+    assert worker_health_ok(100, 90, 95, 30)
+    assert worker_health_ok(100, 40, 70, 30)
+    assert !worker_health_ok(100, 40, 69, 30)
+    assert !worker_health_ok(100, 40, 0, 30)
+}
+
+test "startup grace keeps health ok before the first heartbeat" {
+    assert worker_health_ok(20, 0, 0, 30)
+    assert worker_health_ok(29, 0, 0, 30)
+    assert !worker_health_ok(30, 0, 0, 30)
+    assert worker_health_ok(45, 20, 0, 30)
+    assert !worker_health_ok(50, 20, 0, 30)
+}
+
+test "respawn waits for a dead worker and the spawn cooldown" {
+    assert !worker_should_respawn(true, 10, 2)
+    assert !worker_should_respawn(false, 1, 2)
+    assert worker_should_respawn(false, 2, 2)
+    assert worker_should_respawn(false, 8, 2)
+}
+
+layer FakeRegistry(hits: std.sync.Shared<std.sync.Mutex<u64>>, fail_times: u64, fail_status: u16, digest: str): http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Head, "/v2/example/n8n/manifests/latest", 0)?
+        b.add(.Get, "/v2/example/n8n/manifests/latest", 1)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        let n = std.sync.Shared.with_mutex(hits, { mut h =>
+            h += 1
+            h
+        })
+        if n <= fail_times { http.Response.empty(fail_status) }
+        else { http.Response.empty(200).with_header("Docker-Content-Digest", digest) }
+    }
+}
+
+priv fn seed_n8n_target(mut store: Store) {
+    store.cfg.mode = "live"
+    store.updates = [
+        UpdateTarget {
+            id: "n8n"
+            kind: "stack"
+            name: "n8n"
+            auto_update: false
+            image_ref: "example/n8n:latest"
+            current_digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+            remote_digest: ""
+            status: "idle"
+            deferred: false
+            self_target: false
+            service: "n8n"
+            project: "n8n"
+        }
+    ]
+    store.hosted = []
+    store.live = []
+}
+
+test "failed registry lookup retries once before succeeding" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let apps = "/tmp/pulse-registry-retry-test"
+        try { std.sys.Fs.make_dir_all(apps)? } catch { _ => () }
+        try { std.sys.write_text("/tmp/pulse-registry-retry.sock", "sock")? } catch { _ => () }
+        let patch = std.sys.EnvPatch.new().set("PULSE_MODE", "live")?.set("PULSE_DOCKER_SOCK", "/tmp/pulse-registry-retry.sock")?.set("PULSE_APPS_DIR", apps)?.set("PULSE_REGISTRY_BASE", "http://127.0.0.1:18161")?.set("PULSE_REGISTRY_CHECK_DELAY_MS", "0")?
+        provide { std.sys.Env.Snapshot, std.sys.Env.Overlay(move patch) } {
+            let hits = std.sync.Shared.new_mutex<u64>(0)
+            let stop = std.sync.Shared.new_mutex<bool>(false)
+            provide { FakeRegistry(hits, 1, 500, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") } {
+                scope {
+                    let server = fork {
+                        let halt = stop.share()
+                        let served = try {
+                            http.serve_with(18161, http.ServeOptions { addr: http.LOOPBACK, tick_ms: .Some(50) }, { _ =>
+                                if std.sync.Shared.with_mutex(halt, { s => s }) { http.TickAction.Stop } else { http.TickAction.Continue }
+                            })?
+                            true
+                        } catch { _ => false }
+                        std.sync.Shared.release_mutex(move halt)
+                        served
+                    }
+                    std.time.sleep(std.time.millis(150))
+                    let opened = Store.open()
+                    seed_n8n_target(mut opened)
+                    let checked = opened.updates_check()
+                    let row = opened.updates[0].clone()
+                    let seen = std.sync.Shared.with_mutex(hits, { h => h })
+                    std.sync.Shared.with_mutex(stop, { mut s => s = true })
+                    let served_ok = std.tasks.Task.join_ok(move server)
+                    assert served_ok
+                    assert opened.cfg.mode == "live"
+                    assert checked is .Ok(_)
+                    assert seen >= 2
+                    assert row.status == "available" || row.status == "current"
+                    assert row.error.is_empty()
+                    assert row.http_status == 0
+                    assert row.remote_digest.contains("aaaaaaaa")
+                }
+            }
+            std.sync.Shared.release_mutex(move hits)
+            std.sync.Shared.release_mutex(move stop)
+        }
+    }
+}
+
+test "registry error reason and HTTP status stay on the update target" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let apps = "/tmp/pulse-registry-error-test"
+        try { std.sys.Fs.make_dir_all(apps)? } catch { _ => () }
+        try { std.sys.write_text("/tmp/pulse-registry-error.sock", "sock")? } catch { _ => () }
+        let patch = std.sys.EnvPatch.new().set("PULSE_MODE", "live")?.set("PULSE_DOCKER_SOCK", "/tmp/pulse-registry-error.sock")?.set("PULSE_APPS_DIR", apps)?.set("PULSE_REGISTRY_BASE", "http://127.0.0.1:18162")?.set("PULSE_REGISTRY_CHECK_DELAY_MS", "0")?
+        provide { std.sys.Env.Snapshot, std.sys.Env.Overlay(move patch) } {
+            let hits = std.sync.Shared.new_mutex<u64>(0)
+            let stop = std.sync.Shared.new_mutex<bool>(false)
+            provide { FakeRegistry(hits, 99, 502, "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") } {
+                scope {
+                    let server = fork {
+                        let halt = stop.share()
+                        let served = try {
+                            http.serve_with(18162, http.ServeOptions { addr: http.LOOPBACK, tick_ms: .Some(50) }, { _ =>
+                                if std.sync.Shared.with_mutex(halt, { s => s }) { http.TickAction.Stop } else { http.TickAction.Continue }
+                            })?
+                            true
+                        } catch { _ => false }
+                        std.sync.Shared.release_mutex(move halt)
+                        served
+                    }
+                    std.time.sleep(std.time.millis(150))
+                    let opened = Store.open()
+                    seed_n8n_target(mut opened)
+                    let checked = opened.updates_check()
+                    let reply = opened.updates_reply()
+                    let encoded = std.json.encode(reply)
+                    let loaded = updates_load(opened.cfg)
+                    let seen = std.sync.Shared.with_mutex(hits, { h => h })
+                    std.sync.Shared.with_mutex(stop, { mut s => s = true })
+                    let _ = std.tasks.Task.join_ok(move server)
+                    assert checked is .Ok(_)
+                    assert seen >= 2
+                    assert reply.targets.len() >= 1
+                    assert reply.targets[0].status == "error"
+                    assert reply.targets[0].http_status == 502
+                    assert reply.targets[0].error.contains("502")
+                    assert encoded.contains("\"http_status\":502") || encoded.contains("\"http_status\": 502")
+                    assert encoded.contains("registry returned 502")
+                    assert loaded.targets.len() >= 1
+                    assert loaded.targets[0].status == "error"
+                    assert loaded.targets[0].http_status == 502
+                    assert loaded.targets[0].error.contains("502")
+                }
+            }
+            std.sync.Shared.release_mutex(move hits)
+            std.sync.Shared.release_mutex(move stop)
+        }
+    }
+}
+
+test "health returns 503 when the worker heartbeat is stale" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let apps = "/tmp/pulse-health-stale-test"
+        try { std.sys.Fs.make_dir_all(apps)? } catch { _ => () }
+        let patch = std.sys.EnvPatch.new().set("PULSE_MODE", "fixture")?.set("PULSE_PORT", "18133")?.set("PULSE_APPS_DIR", apps)?.set("PULSE_STALE_AFTER", "5")?
+        provide { std.sys.Env.Snapshot, std.sys.Env.Overlay(move patch) } {
+            let now = wall_s()
+            let boot = if now > 20 { now - 20 } else { 0 }
+            try { std.sys.write_text("$apps/worker.heartbeat", "${boot} 1\n")? } catch { _ => () }
+            let opened = Store.open()
+            let mode = opened.cfg.mode.clone()
+            let readonly = opened.cfg.readonly
+            let store = std.sync.Shared.new_mutex<Store>(move opened)
+            let stop = std.sync.Shared.new_mutex<bool>(false)
+            provide { App.Pulse(store, mode, readonly, apps, boot) } {
+                scope {
+                    let server = fork {
+                        let halt = stop.share()
+                        let served = try {
+                            http.serve_with(18133, http.ServeOptions { addr: http.LOOPBACK, tick_ms: .Some(50) }, { _ =>
+                                if std.sync.Shared.with_mutex(halt, { s => s }) { http.TickAction.Stop } else { http.TickAction.Continue }
+                            })?
+                            true
+                        } catch { _ => false }
+                        std.sync.Shared.release_mutex(move halt)
+                        served
+                    }
+                    std.time.sleep(std.time.millis(150))
+                    let stale = try { http.Client.execute(http.ClientRequest.get("http://127.0.0.1:18133/health"))?.status } catch { _ => 0 }
+                    try { std.sys.write_text("$apps/worker.heartbeat", "${wall_s()} 1\n")? } catch { _ => () }
+                    let fresh = try { http.Client.execute(http.ClientRequest.get("http://127.0.0.1:18133/health"))?.status } catch { _ => 0 }
+                    std.sync.Shared.with_mutex(stop, { mut s => s = true })
+                    let _ = std.tasks.Task.join_ok(move server)
+                    assert stale == 503
+                    assert fresh == 200
+                }
+            }
+            std.sync.Shared.release_mutex(move store)
+            std.sync.Shared.release_mutex(move stop)
+        }
     }
 }

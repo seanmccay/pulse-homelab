@@ -510,7 +510,11 @@ priv fn upsert_target(mut targets: Vec<UpdateTarget>, move row: UpdateTarget) {
         }
         if row.current_digest.is_empty() { row.current_digest = keep.current_digest.clone() }
         if row.remote_digest.is_empty() { row.remote_digest = keep.remote_digest.clone() }
-        if row.status == "idle" && !keep.status.is_empty() { row.status = keep.status.clone() }
+        if row.status == "idle" && !keep.status.is_empty() {
+            row.status = keep.status.clone()
+            row.error = keep.error.clone()
+            row.http_status = keep.http_status
+        }
         targets[i] = row
         return
     }
@@ -600,10 +604,24 @@ priv fn registry_check_delay_ms() -> u64 needs { std.sys.Env } {
     parse_u64_or((std.sys.Env.var("PULSE_REGISTRY_CHECK_DELAY_MS") ?? "").trim(), 0)
 }
 
+priv fn registry_http_status(reason: str) -> u64 {
+    let prefix = "registry returned "
+    if reason.starts_with(prefix) && reason.len() > prefix.len() {
+        parse_u64_or(reason[prefix.len()..reason.len()], 0)
+    } else if reason == "rate_limited" { 429 } else { 0 }
+}
+
 priv fn resolve_remote(mut store: Store, image_ref: str) -> Result<str, str> needs { http.Client, std.sys.Env, std.sys.Clock } {
     if image_ref.trim().is_empty() || local_only_image(image_ref) { return .Err("local-only image") }
     if store.cfg.mode == "mock" || store.cfg.mode == "fixture" { return .Ok(fixture_remote_digest(image_ref)) }
-    registry_manifest_digest(mut store, image_ref)
+    match registry_manifest_digest(mut store, image_ref) {
+        .Ok(digest) => .Ok(digest)
+        .Err(e) => {
+            if e == "rate_limited" { return .Err(e) }
+            std.time.sleep(std.time.millis(250))
+            registry_manifest_digest(mut store, image_ref)
+        }
+    }
 }
 
 priv fn history_push(mut store: Store, move row: UpdateHistory) {
@@ -1008,6 +1026,8 @@ pub fn Store.updates_check(mut store: Store) -> Result<UpdatesReply, str> needs 
         if row.image_ref.trim().is_empty() || local_only_image(row.image_ref) {
             row.status = "skipped"
             row.remote_digest = ""
+            row.error = ""
+            row.http_status = 0
             store.updates[i] = row
         } else {
             if store.cfg.mode == "live" { std.time.sleep(std.time.millis(250)) }
@@ -1016,16 +1036,22 @@ pub fn Store.updates_check(mut store: Store) -> Result<UpdatesReply, str> needs 
                     row.remote_digest = remote.clone()
                     row.status = if digest_changed(row.current_digest, remote) { "available" } else { "current" }
                     row.deferred = false
+                    row.error = ""
+                    row.http_status = 0
                     store.updates[i] = row
                 }
                 .Err(e) => {
                     if e == "rate_limited" {
                         note(mut store, "update", "${row.image_ref}: rate_limited")
                         row.status = "rate_limited"
+                        row.error = e.clone()
+                        row.http_status = 429
                         store.updates[i] = row
                     } else {
                         note(mut store, "update", "${row.image_ref}: $e")
                         row.status = "error"
+                        row.error = e.clone()
+                        row.http_status = registry_http_status(e)
                         store.updates[i] = row
                     }
                 }

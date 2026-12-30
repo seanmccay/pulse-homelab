@@ -4,19 +4,100 @@ priv fn cache_path(cfg: Config) -> str {
     join2(cfg.apps_dir, "live-cache.json")
 }
 
+priv fn worker_heartbeat_path(apps_dir: str) -> str {
+    join2(apps_dir, "worker.heartbeat")
+}
+
+priv fn wall_s() -> u64 needs { std.sys.Clock } {
+    let n = std.time.wall_ns()
+    if n <= 0 { 0 } else { (n / 1000000000).to_u64() }
+}
+
+pub fn stale_after_s() -> u64 needs { std.sys.Env } {
+    let raw = (std.sys.Env.var("PULSE_STALE_AFTER") ?? "").trim()
+    let text = if raw.ends_with("s") && raw.len() > 1 { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+    let n = parse_u64_or(text, 30)
+    if n == 0 { 30 } else { n }
+}
+
+pub fn worker_health_ok(now_s: u64, boot_s: u64, beat_s: u64, stale_s: u64) -> bool {
+    if now_s < boot_s { return true }
+    if (now_s - boot_s) < stale_s { return true }
+    if beat_s == 0 { return false }
+    if now_s < beat_s { return true }
+    (now_s - beat_s) <= stale_s
+}
+
+pub fn worker_should_respawn(alive: bool, spawn_age_s: u64, cooldown_s: u64) -> bool {
+    if alive { return false }
+    spawn_age_s >= cooldown_s
+}
+
+priv fn read_worker_heartbeat(apps_dir: str) -> (u64, u64) needs { std.sys.Fs } {
+    let text = read_text_opt(worker_heartbeat_path(apps_dir)).trim()
+    if text.is_empty() { return (0, 0) }
+    let parts = text.split(" ")
+    let beat = if parts.len() >= 1 { parse_u64_or(parts[0], 0) } else { 0 }
+    let pid = if parts.len() >= 2 { parse_u64_or(parts[1], 0) } else { 0 }
+    (beat, pid)
+}
+
+priv fn worker_pid_alive(pid: u64) -> bool needs { std.sys.Fs } {
+    if pid == 0 { return false }
+    let proc_dir = "/proc/${pid}"
+    if !file_exists(proc_dir) { return false }
+    let cmd = read_text_opt("/proc/${pid}/cmdline")
+    cmd.contains("worker")
+}
+
+priv fn write_worker_heartbeat(apps_dir: str) needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        ensure_dir(apps_dir)?
+        let pid = std.os.current_pid().to_u64()
+        atomic_write_text(worker_heartbeat_path(apps_dir), "${wall_s()} $pid\n")?
+    } catch { _ => () }
+}
+
+priv fn health_http(mode: str, readonly: bool, apps_dir: str, boot_s: u64) -> http.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let beat = read_worker_heartbeat(apps_dir)
+    if worker_health_ok(wall_s(), boot_s, beat.0, stale_after_s()) {
+        json_ok(Health { ok: true, mode: mode.clone(), readonly, version: "0.1.0" })
+    } else {
+        json_err(503, "stale_worker", "worker heartbeat is stale")
+    }
+}
+
+priv fn supervise_worker(apps_dir: str, mut spawn_at: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let beat = read_worker_heartbeat(apps_dir)
+    let now = wall_s()
+    let age = if now >= spawn_at { now - spawn_at } else { 0 }
+    if worker_should_respawn(worker_pid_alive(beat.1), age, 2) {
+        try {
+            start_worker()?
+            spawn_at = now
+        } catch { _ => () }
+    }
+}
+
 priv fn serve_http() -> u8 needs { std.sys.Host, http.Client, std.tasks.Tasks } {
     let opened = Store.open()
     let port = opened.cfg.port
     let health_mode = opened.cfg.mode.clone()
     let health_readonly = opened.cfg.readonly
+    let health_apps_dir = opened.cfg.apps_dir.clone()
+    let health_boot_s = wall_s()
     std.sys.Stdio.eprintln("Pulse $health_mode readonly=$health_readonly on 0.0.0.0:$port")
     let store = std.sync.Shared.new_mutex<Store>(move opened)
     defer std.sync.Shared.release_mutex(move store)
+    let spawn_at = std.sync.Shared.new_mutex<u64>(health_boot_s)
+    defer std.sync.Shared.release_mutex(move spawn_at)
     std.sync.Shared.with_mutex(store, { mut s => load_live_cache(mut s) })
-    provide { App.Pulse(store, health_mode, health_readonly) } {
+    provide { App.Pulse(store, health_mode, health_readonly, health_apps_dir, health_boot_s) } {
         try {
             http.serve_with(port, http.ServeOptions { addr: http.ANY_ADDR, tick_ms: .Some(1000) }, { _ =>
                 std.sync.Shared.with_mutex(store, { mut s => load_live_cache(mut s) })
+                let apps_dir = std.sync.Shared.with_mutex(store, { s => s.cfg.apps_dir.clone() })
+                std.sync.Shared.with_mutex(spawn_at, { mut at => supervise_worker(apps_dir, mut at) })
                 .Continue
             })?
             0
@@ -31,9 +112,12 @@ priv fn serve_http() -> u8 needs { std.sys.Host, http.Client, std.tasks.Tasks } 
 
 priv fn run_worker() -> u8 needs { std.sys.Host, http.Client, std.tasks.Tasks } {
     let opened = Store.open()
+    let apps_dir = opened.cfg.apps_dir.clone()
+    write_worker_heartbeat(apps_dir)
     let store = std.sync.Shared.new_mutex<Store>(move opened)
     defer std.sync.Shared.release_mutex(move store)
     while true {
+        write_worker_heartbeat(apps_dir)
         refresh_live_state(store)
         updates_tick_shared(store)
         std.sync.Shared.with_mutex(store, { mut s =>
@@ -44,6 +128,7 @@ priv fn run_worker() -> u8 needs { std.sys.Host, http.Client, std.tasks.Tasks } 
             save_live_cache(s)
             save_runtime_cache(s)
         })
+        write_worker_heartbeat(apps_dir)
         std.time.sleep(std.time.millis(1000))
     }
     0
