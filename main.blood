@@ -16,8 +16,8 @@ priv fn wall_s() -> u64 needs { std.sys.Clock } {
 pub fn stale_after_s() -> u64 needs { std.sys.Env } {
     let raw = (std.sys.Env.var("PULSE_STALE_AFTER") ?? "").trim()
     let text = if raw.ends_with("s") && raw.len() > 1 { raw[0..raw.len() - 1].clone() } else { raw.clone() }
-    let n = parse_u64_or(text, 30)
-    if n == 0 { 30 } else { n }
+    let n = parse_u64_or(text, 120)
+    if n == 0 { 120 } else { n }
 }
 
 pub fn worker_health_ok(now_s: u64, boot_s: u64, beat_s: u64, stale_s: u64) -> bool {
@@ -50,11 +50,16 @@ priv fn worker_pid_alive(pid: u64) -> bool needs { std.sys.Fs } {
     cmd.contains("worker")
 }
 
+priv fn self_pid() -> u64 needs { std.sys.Fs } {
+    let stat = read_text_opt("/proc/self/stat")
+    let parts = stat.split(" ")
+    if parts.len() >= 1 { parse_u64_or(parts[0], 0) } else { 0 }
+}
+
 priv fn write_worker_heartbeat(apps_dir: str) needs { std.sys.Fs, std.sys.Clock } {
     try {
         ensure_dir(apps_dir)?
-        let pid = std.os.current_pid().to_u64()
-        atomic_write_text(worker_heartbeat_path(apps_dir), "${wall_s()} $pid\n")?
+        atomic_write_text(worker_heartbeat_path(apps_dir), "${wall_s()} ${self_pid()}\n")?
     } catch { _ => () }
 }
 
