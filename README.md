@@ -67,6 +67,7 @@ Then open `http://127.0.0.1:8080`.
 | `PULSE_UPDATE_QUIET_HOURS` | Optional local quiet window such as `19:00-02:00`. During quiet hours Pulse detects updates but does not apply them. Manual **Update now** still runs. Default unset |
 | `PULSE_SELF_UPDATE` | When `true`, Pulse may update itself through a short-lived helper container. Default off |
 | `PULSE_UPDATE_HEALTH_TIMEOUT` | Seconds to wait for health after recreate. Default `60` |
+| `PULSE_STALE_AFTER` | Seconds before a missing worker heartbeat makes `/health` return 503. Also the startup grace window. Default `120` |
 | `PULSE_GHCR_TOKEN` | Optional GHCR token for private packages. Never logged |
 | `PULSE_NTFY_URL`, `PULSE_NTFY_TOPIC`, `PULSE_NTFY_TOKEN` | Optional ntfy notify URL, topic, and token. Token is never logged |
 

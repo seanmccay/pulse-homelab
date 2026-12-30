@@ -23,6 +23,9 @@ jobs:
       - name: blood check, unit tests, backend and UI wasm build
         run: ./scripts/build.sh
 
+      - name: Worker respawn and stale health harness
+        run: python3 -u ./scripts/qa/worker_supervise.py
+
       - name: Browser QA (headless mock + fixture)
         timeout-minutes: 25
         env:

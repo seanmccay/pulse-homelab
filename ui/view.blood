@@ -3081,14 +3081,20 @@ priv fn draw_updates(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
                     let current = update_digest_label(jstr(el, "current_digest"))
                     let remote = update_digest_label(jstr(el, "remote_digest"))
                     let auto_on = jbool(el, "auto_update")
+                    let err_text = jstr(el, "error")
+                    let err_code = ju64(el, "http_status")
                     v.col("upd-row$i", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
                         v.row("upd-h$i", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                             txt(mut v, "upd-n$i", if name.is_empty() { id.clone() } else { name.clone() })
-                            chip(mut v, "upd-st$i", if status.is_empty() { "idle" } else { status.clone() }, if status == "available" || status == "updated" { .Accent } else { .Neutral })
+                            chip(mut v, "upd-st$i", if status.is_empty() { "idle" } else { status.clone() }, if status == "available" || status == "updated" { .Accent } else if status == "error" { .Danger } else { .Neutral })
                             pulse_btn(mut v, "upd-auto$i", if auto_on { "Auto on" } else { "Auto off" }, "refresh", if auto_on { "primary" } else { "secondary" }, locked, 32.0, .UpdateToggle { id: id.clone() })
                             pulse_btn(mut v, "upd-go$i", "Update now", "play", "primary", locked, 32.0, .UpdateNow { id: id.clone() })
                         }
                         mute_txt(mut v, "upd-d$i", "Running $current · remote $remote")
+                        if (status == "error" || status == "rate_limited") && !err_text.is_empty() {
+                            let detail = if err_code == 0 { err_text.clone() } else { "$err_text (HTTP $err_code)" }
+                            mute_txt(mut v, "upd-e$i", detail)
+                        }
                         v.field("upd-ref$i", "Image ref", image_ref, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } }, { move text => .UpdateRef { id: id.clone(), text: move text } })
                     }
                     i += 1
